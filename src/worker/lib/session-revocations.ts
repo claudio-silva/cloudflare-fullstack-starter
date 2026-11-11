@@ -1,7 +1,7 @@
 import { getSessionCookie } from "better-auth/cookies";
 import { type CompiledQuery, type Kysely, sql } from "kysely";
 import type { Database, Timestamp } from "../types/database";
-import { dbBool, dbTime as at, ignoreConflict, type DatabaseKind } from "../db";
+import { databaseKind, dbBool, dbTime as at, ignoreConflict, type DatabaseKind } from "../db";
 import { ACCOUNT_DISABLED_CODE } from "../../shared/account-status";
 
 /**
@@ -68,22 +68,27 @@ export async function pruneExpiredSessionMarkers(db: Db, now = new Date()): Prom
  */
 export function deleteMarkerQueries(db: Db, userId: string, now = new Date(), kind?: DatabaseKind): CompiledQuery[] {
 	const live = at(now, kind);
+	// The insert's `created_at`, a bound value inside INSERT ... SELECT: PostgreSQL types a bare parameter
+	// there as text and refuses it for a timestamptz column, so it is cast. No database default
+	// supplies it: MySQL rejects `datetime(3) default current_timestamp` (it needs `current_timestamp(3)`),
+	// and SQLite's would not write the ISO strings the rest of the tables hold.
+	const created = (kind ?? databaseKind) === "postgres" ? sql<Timestamp>`cast(${live} as timestamptz)` : sql<Timestamp>`${live}`;
 	const prune = db.deleteFrom("deleted_account_sessions").where("expires_at", "<=", live).compile();
 	const fromSessions = ignoreConflict(
 		db
 			.insertInto("deleted_account_sessions")
-			.columns(["token", "expires_at"])
-			.expression((eb) => eb.selectFrom("sessions").select(["sessions.token", "sessions.expiresAt"]).where("sessions.userId", "=", userId).where("sessions.expiresAt", ">", live)),
+			.columns(["token", "expires_at", "created_at"])
+			.expression((eb) => eb.selectFrom("sessions").select(["sessions.token", "sessions.expiresAt", created.as("created_at")]).where("sessions.userId", "=", userId).where("sessions.expiresAt", ">", live)),
 		kind,
 	).compile();
 	const fromRevocations = ignoreConflict(
 		db
 			.insertInto("deleted_account_sessions")
-			.columns(["token", "expires_at"])
+			.columns(["token", "expires_at", "created_at"])
 			.expression((eb) =>
 				eb
 					.selectFrom("session_revocations")
-					.select(["session_revocations.token", "session_revocations.expires_at"])
+					.select(["session_revocations.token", "session_revocations.expires_at", created.as("created_at")])
 					.where("session_revocations.user_id", "=", userId)
 					.where("session_revocations.expires_at", ">", live),
 			),

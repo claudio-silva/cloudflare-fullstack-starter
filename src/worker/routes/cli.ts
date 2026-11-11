@@ -427,11 +427,11 @@ cli.delete("/users/:email", async (c) => {
 
 cli.delete("/users", async (c) => {
 	const db = createDb(c.env);
-	await db.deleteFrom("sessions").execute();
-	await db.deleteFrom("verifications").execute();
-	await db.deleteFrom("accounts").execute();
-	const deleted = await db.deleteFrom("users").execute();
-	return c.json({ success: true, message: "Deleted all users", deletedCount: deleted.length || 0 });
+	// One atomic deleteUser per user, so every open tab is told 403 `account_deleted` and each delete is logged.
+	const users = await db.selectFrom("users").select(["id", "email"]).execute();
+	const origin = requestOrigin(c);
+	for (const user of users) await deleteUser(db, user, { actorId: null, origin });
+	return c.json({ success: true, message: "Deleted all users", deletedCount: users.length });
 });
 
 // Database administration (same API-key protection as user management).

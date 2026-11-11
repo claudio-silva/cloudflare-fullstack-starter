@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { cliKey, evidence, signedInUser } from "./support/accounts";
+import { cli, cliKey, evidence, signedInUser } from "./support/accounts";
 
 // In demo mode every write is refused with 403 `demo_read_only`. The toast says so
 // plainly: no "HTTP 403 · demo_read_only" line, which outside production the HTTP
@@ -22,9 +22,16 @@ test.beforeEach(() => {
 	test.skip(!cliKey, "CLI_API_KEY is not set in .env.local");
 });
 
+// The throwaway user is removed through the CLI API (which a demo server allows too), whether the test passed or not.
+let email: string | undefined;
+test.afterEach(async ({ request }) => {
+	if (email) await request.delete(`/api/cli/users/${encodeURIComponent(email)}`, cli);
+	email = undefined;
+});
+
 test("the demo's write refusal is a plain toast, with no technical detail", async ({ page, request }) => {
 	const serverIsDemo = (await request.get("/api/demo")).ok();
-	await signedInUser(request, page);
+	email = await signedInUser(request, page);
 	await page.goto("/profile");
 	await expect(page.getByLabel("Name")).toBeVisible();
 

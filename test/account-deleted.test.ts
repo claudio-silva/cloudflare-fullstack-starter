@@ -205,7 +205,7 @@ describe("the marker is read once, and only when it can matter", () => {
 });
 
 describe("expired markers go", () => {
-	const row = (token: string, expires: number) => ({ token, expires_at: new Date(expires).toISOString() });
+	const row = (token: string, expires: number) => ({ token, expires_at: new Date(expires).toISOString(), created_at: new Date().toISOString() });
 
 	it("the cron prunes them and keeps live ones", async () => {
 		await db.insertInto("deleted_account_sessions").values([row("cron-expired", Date.now() - 60_000), row("cron-live", Date.now() + 3_600_000)]).execute();
@@ -266,5 +266,31 @@ describe("the delete markers are portable", () => {
 			expect(inserts).toHaveLength(2);
 			for (const s of inserts) expect(s).toContain("on conflict do nothing");
 		}
+	});
+});
+
+// Last in the file: it removes every user of this file's database.
+describe("the bulk wipe (DELETE /api/cli/users) is a delete like any other", () => {
+	it("tells every deleted user's tabs 403 account_deleted, logs each delete, leaves no stray disable markers", async () => {
+		const a = await newUser();
+		const b = await newUser();
+		const [cookieA1, cookieA2, cookieB] = [await signIn(a.email), await signIn(a.email), await signIn(b.email)];
+		const disabled = await newUser();
+		await db.insertInto("session_revocations").values({ token: "wipe-disabled-tok", user_id: disabled.id, reason: "account_disabled", expires_at: new Date(Date.now() + 3_600_000).toISOString(), created_at: new Date().toISOString() }).execute();
+
+		const res = await app.request("/api/cli/users", { method: "DELETE", headers: cliKey }, local);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ success: true, deletedCount: expect.any(Number) });
+
+		for (const cookie of [cookieA1, cookieA2, cookieB]) await expectDeleted(await ping(cookie));
+		const left = await markers();
+		for (const cookie of [cookieA1, cookieA2, cookieB]) expect(left).toContain(tokenOf(cookie));
+		expect(left).toContain("wipe-disabled-tok"); // a disabled user's markers carry over, as in a single delete
+		for (const email of [a.email, b.email, disabled.email]) {
+			const rows = await db.selectFrom("login_events").select("id").where("email", "=", email).where("event", "=", "user-deleted").execute();
+			expect(rows).toHaveLength(1);
+		}
+		expect(await db.selectFrom("session_revocations").select("token").execute()).toEqual([]);
+		expect(await db.selectFrom("users").select("id").execute()).toEqual([]);
 	});
 });

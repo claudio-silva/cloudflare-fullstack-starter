@@ -110,8 +110,7 @@ export interface AuthLogDatabase {
   deleted_account_sessions: {
     token: string;
     expires_at: Timestamp;
-    /** Written by the database. */
-    created_at: Generated<Timestamp>;
+    created_at: Timestamp;
   };
 }
 

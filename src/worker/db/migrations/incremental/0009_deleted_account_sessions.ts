@@ -1,4 +1,4 @@
-import { sql, type Kysely } from "kysely";
+import type { Kysely } from "kysely";
 import { columnTypes } from "../columns";
 import { ensureTable } from "../ensure";
 import type { MigrationFactory } from "../types";
@@ -24,8 +24,8 @@ export const deletedAccountSessions: MigrationFactory = (kind) => {
 				table
 					.addColumn("token", t.id, (c) => c.primaryKey())
 					.addColumn("expires_at", t.timestamp, (c) => c.notNull())
-					// Informational only, written by the database when the marker is.
-					.addColumn("created_at", t.timestamp, (c) => c.notNull().defaultTo(sql`current_timestamp`)),
+					// Informational only; written with the marker (no database default: MySQL rejects datetime(3) with a bare current_timestamp).
+					.addColumn("created_at", t.timestamp, (c) => c.notNull()),
 			);
 		},
 	};

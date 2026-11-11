@@ -164,8 +164,8 @@ export function defineCrossDbSuite(label: string, kind: DatabaseKind, fresh: () 
 				])
 				.execute();
 			await db.insertInto("session_revocations").values({ token: "disabled-tok", user_id: "u1", reason: "account_disabled", expires_at: later, created_at: now }).execute();
-			await db.insertInto("deleted_account_sessions").values({ token: "live-tok", expires_at: later }).execute(); // already marked: must not fail the batch
-			await db.insertInto("deleted_account_sessions").values({ token: "stale-tok", expires_at: earlier }).execute();
+			await db.insertInto("deleted_account_sessions").values({ token: "live-tok", expires_at: later, created_at: now }).execute(); // already marked: must not fail the batch
+			await db.insertInto("deleted_account_sessions").values({ token: "stale-tok", expires_at: earlier, created_at: now }).execute();
 			const tokens = async () => (await db.selectFrom("deleted_account_sessions").select("token").orderBy("token").execute()).map((r) => r.token);
 
 			// A failing last statement: nothing before it may stick (the users insert repeats an id).

@@ -86,7 +86,7 @@ No other contract changes. The database gains one table (migration 0009, additiv
   - `test/account-disabled-guard.test.ts` and `test/http-layer.test.ts`;
   - `.gitignore` (add `e2e/evidence/`), the docs above and `README.md`.
 - **Run the migration:** `npm run db:migrate` locally; then `db:migrate:preview:safe` and `db:migrate:production:safe` after deploying (additive: a new table, so the previous code keeps working). If the project already has a migration numbered 0009, number this one next and keep its `legacyName` consistent in `baseline.ts`.
-- A project with **its own delete paths** (a bulk wipe, a script) that must leave open tabs a clear answer calls `deleteUser()` rather than deleting the rows itself; `DELETE /api/cli/users` (delete all) still removes rows directly and writes no markers.
+- A project with **its own delete paths** (a bulk wipe, a script) that must leave open tabs a clear answer calls `deleteUser()` rather than deleting the rows itself; every delete in the starter, `DELETE /api/cli/users` (delete all) included, now goes through it.
 - A project that **translated** the starter adds these i18n keys to its catalogues: `accountRemoved.title`, `accountRemoved.body` and `accountRemoved.back`.
 - **Do not** add a Durable Object for this: the markers are a table, read only on the failed path.
 - `package.json`: only `starter.version` changes; procedure step 9 sets it.

@@ -1,4 +1,4 @@
-import { sql, type Kysely } from "kysely";
+import type { Kysely } from "kysely";
 import { columnTypes } from "./columns";
 import type { DatabaseKind } from "../index";
 import type { Baseline } from "./types";
@@ -128,7 +128,7 @@ export function createBaseline(kind: DatabaseKind): Baseline {
 				.createTable("deleted_account_sessions")
 				.addColumn("token", t.id, (c) => c.primaryKey())
 				.addColumn("expires_at", t.timestamp, (c) => c.notNull())
-				.addColumn("created_at", t.timestamp, (c) => c.notNull().defaultTo(sql`current_timestamp`))
+				.addColumn("created_at", t.timestamp, (c) => c.notNull())
 				.execute();
 
 			await db.schema.createIndex("idx_sessions_user").on("sessions").column("userId").execute();
