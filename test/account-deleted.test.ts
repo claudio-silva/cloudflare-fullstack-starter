@@ -271,26 +271,53 @@ describe("the delete markers are portable", () => {
 
 // Last in the file: it removes every user of this file's database.
 describe("the bulk wipe (DELETE /api/cli/users) is a delete like any other", () => {
-	it("tells every deleted user's tabs 403 account_deleted, logs each delete, leaves no stray disable markers", async () => {
-		const a = await newUser();
-		const b = await newUser();
-		const [cookieA1, cookieA2, cookieB] = [await signIn(a.email), await signIn(a.email), await signIn(b.email)];
-		const disabled = await newUser();
-		await db.insertInto("session_revocations").values({ token: "wipe-disabled-tok", user_id: disabled.id, reason: "account_disabled", expires_at: new Date(Date.now() + 3_600_000).toISOString(), created_at: new Date().toISOString() }).execute();
-
+	const wipe = async () => {
 		const res = await app.request("/api/cli/users", { method: "DELETE", headers: cliKey }, local);
 		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject({ success: true, deletedCount: expect.any(Number) });
+		return (await res.json()) as { success: boolean; deletedCount: number; remaining: number };
+	};
 
-		for (const cookie of [cookieA1, cookieA2, cookieB]) await expectDeleted(await ping(cookie));
+	it("deletes a capped batch per call, repeats until none remain, and every user's tabs are told 403 account_deleted", async () => {
+		const cookies: string[] = [];
+		const emails: string[] = [];
+		for (let i = 0; i < 6; i++) {
+			const u = await newUser();
+			emails.push(u.email);
+			cookies.push(await signIn(u.email));
+		}
+		const disabled = await newUser();
+		emails.push(disabled.email);
+		await db.insertInto("session_revocations").values({ token: "wipe-disabled-tok", user_id: disabled.id, reason: "account_disabled", expires_at: new Date(Date.now() + 3_600_000).toISOString(), created_at: new Date().toISOString() }).execute();
+
+		const before = (await db.selectFrom("users").select("id").execute()).length;
+		expect(before).toBeGreaterThan(4); // more users than one call may delete
+
+		const first = await wipe();
+		expect(first).toMatchObject({ success: true, deletedCount: 4, remaining: before - 4 });
+		expect(first.remaining).toBeGreaterThan(0);
+		expect((await db.selectFrom("users").select("id").execute()).length).toBe(before - 4);
+
+		let deleted = first.deletedCount;
+		for (let calls = 1, last = first; last.remaining > 0; calls++) {
+			expect(calls).toBeLessThan(before); // always makes progress
+			last = await wipe();
+			deleted += last.deletedCount;
+		}
+		expect(deleted).toBe(before);
+		expect(await db.selectFrom("users").select("id").execute()).toEqual([]);
+
+		for (const cookie of cookies) await expectDeleted(await ping(cookie));
 		const left = await markers();
-		for (const cookie of [cookieA1, cookieA2, cookieB]) expect(left).toContain(tokenOf(cookie));
+		for (const cookie of cookies) expect(left).toContain(tokenOf(cookie));
 		expect(left).toContain("wipe-disabled-tok"); // a disabled user's markers carry over, as in a single delete
-		for (const email of [a.email, b.email, disabled.email]) {
+		for (const email of emails) {
 			const rows = await db.selectFrom("login_events").select("id").where("email", "=", email).where("event", "=", "user-deleted").execute();
 			expect(rows).toHaveLength(1);
 		}
 		expect(await db.selectFrom("session_revocations").select("token").execute()).toEqual([]);
-		expect(await db.selectFrom("users").select("id").execute()).toEqual([]);
+	});
+
+	it("answers remaining 0 when there is nobody left", async () => {
+		expect(await wipe()).toMatchObject({ deletedCount: 0, remaining: 0 });
 	});
 });

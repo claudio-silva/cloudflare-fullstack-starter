@@ -79,12 +79,13 @@ type EditUserPayload = { name?: string; email?: string; password?: string; role?
 type BasicResponse = { success?: boolean; message?: string };
 type CreateUserResponse = BasicResponse & { userId?: string };
 type EditUserResponse = BasicResponse & { user?: { email: string } };
-type DeleteAllUsersResponse = BasicResponse & { deletedCount?: number };
+type DeleteAllUsersResponse = BasicResponse & { deletedCount?: number; remaining?: number };
 
 export type CliDatabaseClient = {
 	createUser: (data: CreateUserPayload) => Promise<CreateUserResponse>;
 	updatePassword: (email: string, password: string) => Promise<BasicResponse>;
 	deleteUser: (email: string) => Promise<BasicResponse>;
+	/** Deletes one capped batch of users; call again while `remaining` is above 0. */
 	deleteAllUsers: () => Promise<DeleteAllUsersResponse>;
 	activateUser: (email: string, activated: boolean) => Promise<BasicResponse>;
 	setEnabled: (email: string, enabled: boolean) => Promise<BasicResponse>;

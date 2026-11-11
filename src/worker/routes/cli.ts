@@ -425,13 +425,22 @@ cli.delete("/users/:email", async (c) => {
 	return c.json({ success: true, message: "User deleted successfully" });
 });
 
+/**
+ * Users one `DELETE /api/cli/users` call deletes. Each `deleteUser` is one batch of 9 D1 statements and a
+ * Worker invocation may run only 50 D1 queries on the Free plan (1000 on Paid), so 4 users (36 statements,
+ * plus the 2 reads below) always fit; the caller repeats the call until `remaining` is 0.
+ */
+const DELETE_USERS_PER_CALL = 4;
+
 cli.delete("/users", async (c) => {
 	const db = createDb(c.env);
 	// One atomic deleteUser per user, so every open tab is told 403 `account_deleted` and each delete is logged.
-	const users = await db.selectFrom("users").select(["id", "email"]).execute();
+	const users = await db.selectFrom("users").select(["id", "email"]).orderBy("id").limit(DELETE_USERS_PER_CALL).execute();
 	const origin = requestOrigin(c);
 	for (const user of users) await deleteUser(db, user, { actorId: null, origin });
-	return c.json({ success: true, message: "Deleted all users", deletedCount: users.length });
+	const left = await db.selectFrom("users").select((eb) => eb.fn.countAll<number | string>().as("n")).executeTakeFirst();
+	const remaining = Number(left?.n ?? 0);
+	return c.json({ success: true, message: remaining === 0 ? "Deleted all users" : "Deleted some users; call again", deletedCount: users.length, remaining });
 });
 
 // Database administration (same API-key protection as user management).
