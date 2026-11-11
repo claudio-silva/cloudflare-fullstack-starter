@@ -1,9 +1,9 @@
 import { createDb, dbTime } from "../db";
 import { recordSessionEnds } from "./login-log";
-import { pruneExpiredSessionMarkers } from "./session-revocations";
+import { pruneExpiredDeleteMarkers, pruneExpiredSessionMarkers } from "./session-revocations";
 
 /**
- * Delete expired sessions, verification tokens and disable markers.
+ * Delete expired sessions, verification tokens and disable and delete markers.
  *
  * Better Auth removes an expired session only when that same session is looked
  * up again, which a visitor who never comes back never does; verification
@@ -26,5 +26,6 @@ export async function pruneExpiredAuthRows(env: Parameters<typeof createDb>[0]):
 		deleted += Number(result?.numDeletedRows ?? 0);
 	}
 	deleted += await pruneExpiredSessionMarkers(db, now);
+	deleted += await pruneExpiredDeleteMarkers(db, now);
 	return deleted;
 }

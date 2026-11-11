@@ -106,6 +106,13 @@ export interface AuthLogDatabase {
     expires_at: Timestamp;
     created_at: Timestamp;
   };
+  /** Sessions a delete ended, kept until they would have expired; no foreign key, the user is gone (0009_deleted_account_sessions). */
+  deleted_account_sessions: {
+    token: string;
+    expires_at: Timestamp;
+    /** Written by the database. */
+    created_at: Generated<Timestamp>;
+  };
 }
 
 /**

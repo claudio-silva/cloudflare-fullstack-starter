@@ -802,7 +802,8 @@ Disabling deletes the user's sessions, after which the server could not tell
 until it would have expired. Markers are:
 
 - written when a user is disabled (admin area, `npm run auth enable-user -- -s off`);
-- cleared when the user is enabled again and when the user is deleted;
+- cleared when the user is enabled again, and dropped with the user on delete
+  (after being copied to the delete markers, below);
 - pruned by the cron that removes expired sessions;
 - read only when a request has **no** session (a live session costs no extra
   read), and only honoured while the user is still disabled.
@@ -817,6 +818,34 @@ settles, so no caller shows an error on the way out, and the session-ended
 dialog is never shown to a disabled account. A tab that makes no request is
 expelled on its next request or when it regains focus (the focus refetch
 reads get-session); there is no polling for it.
+
+### Deleted accounts
+
+A deleted account's open tabs get the same treatment with their own code: HTTP
+**403** `{ error, code: "account_deleted", level: "info" }` (`accountDeletedBody()`),
+on the same paths as a disabled account. The tab leaves for
+`/account-disabled?type=1`, which says "Account removed" (`?type=0`, or no
+parameter, is "Account disabled"; `parseAccountEndedType`, `accountEndedPath`).
+
+The user row is gone, so there is nothing to join: `deleted_account_sessions`
+(migration 0009, no foreign key) holds the tokens. `deleteUser()` in
+`src/worker/lib/users.ts` writes them before it removes anything, copying the
+user's unexpired sessions and any unexpired disable markers (a disabled user has
+no sessions left, so a disabled-then-deleted account's idle tabs are still told
+*removed*). Like the disable markers they are pruned by the cron and by the next
+delete, and read only when a request has **no** session. `endedAccountKind()`
+answers for both kinds in one read; a token with both markers is "disabled"
+until the user row is gone, then "deleted".
+
+**`deleteUser` is one atomic batch**: the markers, the sign-in log row, the
+user's sessions, revocations, verifications, accounts and the user. If any
+statement fails, none takes effect, and the user keeps their sessions (a delete
+that stopped halfway used to leave the user with no sessions and a half-removed
+account). D1 has no interactive transactions, so the batch is built from
+compiled queries and run by `runAtomically()` in `src/worker/db/index.ts`
+(`D1Database.batch` on D1, an ordinary transaction on PostgreSQL and MySQL).
+Use it for any code that must not stop halfway: build each statement with
+`.compile()`; the statements cannot read each other's results.
 
 **Sign-in.** The password is checked first (`src/worker/lib/sign-in-guard.ts`).
 Better Auth's session hook (`databaseHooks.session.create.before`) refuses a
@@ -1032,7 +1061,8 @@ and a published password on a writable app is an invitation to abuse. The
 `DEMO_MODE` secret closes it (`src/worker/middleware/demo.ts`):
 
 - **Read-only.** Every write under `/api/` is refused with a 403
-  (`code: "demo_read_only"`, level `info`) — including Better Auth's: changing
+  (`code: "demo_read_only"`, level `info`; the toast shows the message alone,
+  with no status or code line even in development) — including Better Auth's: changing
   the password or email, deleting the account, signing up, requesting resets.
   Only signing in and out, client error reports and the CLI (behind
   `CLI_API_KEY`) get through. The data never changes, so it never needs

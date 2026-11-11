@@ -1,4 +1,4 @@
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { columnTypes } from "./columns";
 import type { DatabaseKind } from "../index";
 import type { Baseline } from "./types";
@@ -21,6 +21,7 @@ export function createBaseline(kind: DatabaseKind): Baseline {
 			"0006_login_event_kind",
 			"0007_user_stats_and_log_detail",
 			"0008_session_revocations",
+			"0009_deleted_account_sessions",
 		],
 		async up(db: Kysely<unknown>) {
 			await db.schema
@@ -120,6 +121,14 @@ export function createBaseline(kind: DatabaseKind): Baseline {
 				.addColumn("reason", "varchar(32)", (c) => c.notNull())
 				.addColumn("expires_at", t.timestamp, (c) => c.notNull())
 				.addColumn("created_at", t.timestamp, (c) => c.notNull())
+				.execute();
+
+			// Sessions that deleting a user ended; no foreign key, the user is gone. See 0009_deleted_account_sessions.
+			await db.schema
+				.createTable("deleted_account_sessions")
+				.addColumn("token", t.id, (c) => c.primaryKey())
+				.addColumn("expires_at", t.timestamp, (c) => c.notNull())
+				.addColumn("created_at", t.timestamp, (c) => c.notNull().defaultTo(sql`current_timestamp`))
 				.execute();
 
 			await db.schema.createIndex("idx_sessions_user").on("sessions").column("userId").execute();

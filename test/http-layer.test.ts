@@ -192,6 +192,16 @@ describe("what the user is told", () => {
 		expect(shown.description).toContain("HTTP 500");
 	});
 
+	it("the demo's write refusal is plain, with no status, code or reference, even outside production (D35)", () => {
+		const body: ApiErrorBody = { error: "This is a demo: changes are turned off.", code: "demo_read_only", level: "info", requestId: "ray-9" };
+		for (const production of [true, false]) {
+			const shown = describeError(403, body, true, production);
+			expect(shown).toEqual({ message: "This is a demo: changes are turned off.", level: "info" });
+		}
+		// Other refusals keep the technical detail outside production.
+		expect(describeError(403, { ...body, code: "forbidden" }, true, false).description).toContain("HTTP 403");
+	});
+
 	it("honours the level the server chose", () => {
 		expect(describeError(409, { error: "Saved as a draft.", level: "info" }, true, true).level).toBe("info");
 	});

@@ -200,7 +200,10 @@ Two separate switches:
   never reveals a disabled account) or gets no session (Google, email links),
   and disabling ends its sessions. A page the user has open is not left
   hanging: its next request, or the moment the tab regains focus, takes it to
-  the "Account disabled" page (`/account-disabled`), whatever it was doing.
+  the "Account disabled" page (`/account-disabled`), whatever it was doing. A
+  user who is *deleted* gets the same treatment on the same page with the
+  "Account removed" text (`/account-disabled?type=1`), not a session-expired
+  dialog.
   Enabling the user again lets them sign in; the old sessions are gone. See
   [Sessions](MECHANISMS.md#sessions). From the terminal: `npm run auth
   enable-user -- -u <email> -s off`.

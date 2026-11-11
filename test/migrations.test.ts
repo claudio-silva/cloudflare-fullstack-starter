@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { sql, Kysely } from "kysely";
 import { describe, expect, it } from "vitest";
 import { describeSchema } from "../src/worker/db/backup";
-import { D1Dialect } from "../src/worker/db/d1-dialect";
+import { createDb } from "../src/worker/db";
 import { migrateDatabase } from "../src/worker/db/migrations";
 import { createMigrations } from "../src/worker/db/migrations";
 import { defineCrossDbSuite } from "./support/cross-db-suite";
@@ -12,7 +12,8 @@ const bindings = [(env as any).DB2, (env as any).DB3] as D1Database[]; // eslint
 let next = 0;
 
 async function freshD1() {
-	const db = new Kysely<any>({ dialect: new D1Dialect({ database: bindings[next++ % 2] }) }); // eslint-disable-line @typescript-eslint/no-explicit-any
+	// createDb, the factory the app uses: runAtomically finds the D1 binding through it.
+	const db = createDb({ DB: bindings[next++ % 2] }) as unknown as Kysely<any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 	// Children first, so foreign keys never block a drop.
 	for (const table of (await describeSchema(db, "sqlite")).reverse()) await sql.raw(`drop table if exists "${table.name}"`).execute(db);
 	for (const name of ["kysely_migration", "kysely_migration_lock", "d1_migrations"]) await sql.raw(`drop table if exists "${name}"`).execute(db);

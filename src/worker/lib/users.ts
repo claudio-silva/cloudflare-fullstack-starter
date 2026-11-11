@@ -1,9 +1,9 @@
 import bcrypt from "bcryptjs";
 import type { Kysely, Selectable } from "kysely";
 import type { Database } from "../types/database";
-import { dbBool, dbNow } from "../db";
-import { recordSessionEnds, recordUserDeleted, sessionsOf, type RequestOrigin } from "./login-log";
-import { clearSessionMarkers } from "./session-revocations";
+import { dbBool, dbNow, runAtomically } from "../db";
+import { recordSessionEnds, sessionsOf, userDeletedQuery, type RequestOrigin } from "./login-log";
+import { deleteMarkerQueries } from "./session-revocations";
 import { ROLES, hasRole, type Role } from "../../shared/roles";
 
 /**
@@ -88,17 +88,29 @@ export async function setPassword(db: Db, user: { id: string; email: string }, p
 }
 
 /**
- * Deletes the user with everything that refers to them, and records it in the
- * sign-in log (their history and totals stay). `by` is who asked (the user
- * themselves, an admin; no actor for the CLI) and from where.
+ * Deletes the user with everything that refers to them, in one atomic batch
+ * (`runAtomically`): if any statement is refused, nothing was changed, so a failed delete
+ * never leaves a user without an account, or a record of a delete that did not happen.
+ *
+ * The batch, in order: prunes expired delete markers; writes a marker per unexpired session
+ * (and per unexpired disable marker, for a user who was disabled first), so the deleted user's
+ * open tabs are told 403 `account_deleted` rather than a bare 401 (lib/session-revocations.ts);
+ * records the deletion in the sign-in log (their history and totals stay); then deletes the sessions,
+ * disable markers, verifications, accounts and the user. `by` is who asked (the user themselves, an
+ * admin; no actor for the CLI) and from where.
+ *
+ * Every delete path (admin area, CLI, the profile page) goes through here.
  */
 export async function deleteUser(db: Db, user: { id: string; email: string }, by?: { actorId: string | null; origin: RequestOrigin }): Promise<void> {
-	await db.deleteFrom("sessions").where("userId", "=", user.id).execute();
-	await clearSessionMarkers(db, user.id);
-	await db.deleteFrom("verifications").where("identifier", "=", user.email).execute();
-	await db.deleteFrom("accounts").where("userId", "=", user.id).execute();
-	await db.deleteFrom("users").where("id", "=", user.id).execute();
-	await recordUserDeleted(db, user, by?.actorId ?? null, by?.origin);
+	await runAtomically(db, [
+		...deleteMarkerQueries(db, user.id),
+		userDeletedQuery(db, user, by?.actorId ?? null, by?.origin),
+		db.deleteFrom("sessions").where("userId", "=", user.id).compile(),
+		db.deleteFrom("session_revocations").where("user_id", "=", user.id).compile(),
+		db.deleteFrom("verifications").where("identifier", "=", user.email).compile(),
+		db.deleteFrom("accounts").where("userId", "=", user.id).compile(),
+		db.deleteFrom("users").where("id", "=", user.id).compile(),
+	]);
 }
 
 /**

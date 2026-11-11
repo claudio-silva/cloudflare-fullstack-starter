@@ -39,3 +39,6 @@ pnpm-lock.yaml
 
 # Worktrees created by Claude Code (claude --worktree, isolated subagents)
 .claude/worktrees/
+
+# E2E screenshots (e2e/evidence/<spec>/<step>.png): kept per run, not committed
+e2e/evidence/

@@ -75,6 +75,13 @@ export type ApiErrorBody = {
 /** The code of errors nobody anticipated: the client shows its generic message for these. */
 export const INTERNAL_ERROR_CODE = "internal";
 
+/**
+ * The `code` of the 403 every write gets in demo mode (src/worker/middleware/demo.ts).
+ * A refusal the app expects, not a fault: the client shows its message alone, with no
+ * status, code or reference (lib/http/interceptor.ts).
+ */
+export const DEMO_READ_ONLY_CODE = "demo_read_only";
+
 /** Where the browser reports its own errors. */
 export const CLIENT_ERRORS_PATH = "/api/client-errors";
 

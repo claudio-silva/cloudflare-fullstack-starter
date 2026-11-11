@@ -1,9 +1,10 @@
 import { betterAuth } from "better-auth";
 import { sql, type Kysely } from "kysely";
 import { describe, expect, it } from "vitest";
-import { dbBool, dbNow, ignoreConflict, toIso, type DatabaseKind } from "../../src/worker/db";
+import { dbBool, dbNow, dbTime, ignoreConflict, runAtomically, toIso, type DatabaseKind } from "../../src/worker/db";
 import { clearTable, describeSchema, exportRows, finishTable, importRows, type EncodedRow } from "../../src/worker/db/backup";
 import { createMigrations, migrateDatabase } from "../../src/worker/db/migrations";
+import { deleteMarkerQueries } from "../../src/worker/lib/session-revocations";
 import type { Database } from "../../src/worker/types/database";
 import { createProjectTables } from "./project-tables";
 import { schemaSnapshot } from "./schema-snapshot";
@@ -146,6 +147,35 @@ export function defineCrossDbSuite(label: string, kind: DatabaseKind, fresh: () 
 			// Generated ids continue after the restored ones (PostgreSQL sequences are moved past them).
 			await db.insertInto("z_parent").values({ title: "third" }).execute();
 			expect((await db.selectFrom("z_parent").select("id").orderBy("id").execute()).map((r) => Number(r.id))).toEqual([1, 2, 3]);
+		});
+
+		it("writes the delete markers (INSERT ... SELECT, ignoring a token already marked) and rolls the batch back as one", async () => {
+			const db = (await fresh()) as Kysely<Database>;
+			await migrateDatabase(db, { kind });
+			const now = dbNow(kind);
+			const later = dbTime(new Date(Date.now() + 3_600_000), kind);
+			const earlier = dbTime(new Date(Date.now() - 3_600_000), kind);
+			await db.insertInto("users").values({ id: "u1", email: "a@example.com", name: "A", createdAt: now, updatedAt: now }).execute();
+			await db
+				.insertInto("sessions")
+				.values([
+					{ id: "s1", userId: "u1", token: "live-tok", expiresAt: later, createdAt: now, updatedAt: now },
+					{ id: "s2", userId: "u1", token: "dead-tok", expiresAt: earlier, createdAt: now, updatedAt: now },
+				])
+				.execute();
+			await db.insertInto("session_revocations").values({ token: "disabled-tok", user_id: "u1", reason: "account_disabled", expires_at: later, created_at: now }).execute();
+			await db.insertInto("deleted_account_sessions").values({ token: "live-tok", expires_at: later }).execute(); // already marked: must not fail the batch
+			await db.insertInto("deleted_account_sessions").values({ token: "stale-tok", expires_at: earlier }).execute();
+			const tokens = async () => (await db.selectFrom("deleted_account_sessions").select("token").orderBy("token").execute()).map((r) => r.token);
+
+			// A failing last statement: nothing before it may stick (the users insert repeats an id).
+			const fails = db.insertInto("users").values({ id: "u1", email: "dup@example.com", name: "D", createdAt: now, updatedAt: now }).compile();
+			await expect(runAtomically(db, [...deleteMarkerQueries(db, "u1", new Date(), kind), fails], kind)).rejects.toThrow();
+			expect(await tokens()).toEqual(["live-tok", "stale-tok"]);
+
+			await runAtomically(db, deleteMarkerQueries(db, "u1", new Date(), kind), kind);
+			// live session and the live disable marker are copied; the expired session is not; the stale marker is pruned.
+			expect(await tokens()).toEqual(["disabled-tok", "live-tok"]);
 		});
 
 		it("refuses to restore rows for columns the database does not have", async () => {

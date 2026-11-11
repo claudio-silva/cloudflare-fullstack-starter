@@ -48,6 +48,51 @@ npm run test:e2e       # from 2.0.0 on, optional
 
 ---
 
+## 3.12.0 — 2026-11-11
+
+A deleted account's open tabs are told so, like a disabled account's, and deleting a user can no longer stop halfway. The demo's "changes are not saved" toast loses its technical line.
+
+### Breaking changes
+
+- **`deleteUser()` (`src/worker/lib/users.ts`) is one atomic batch** where it was a series of statements, and **`recordUserDeleted()` in `src/worker/lib/login-log.ts` is replaced by `userDeletedQuery()`**, which returns a compiled query for the batch instead of writing. The call signature of `deleteUser(db, user, { actorId, origin })` is unchanged, so the admin, CLI and profile routes need no edit. A project that called `recordUserDeleted` itself switches to `userDeletedQuery` inside its own `runAtomically` batch, or drops the call and uses `deleteUser`.
+- **The sign-in log row for a delete is now part of that batch**: if the delete fails, no `user-deleted` row is left behind (before, it was written best-effort, on its own).
+- **A deleted account's requests answer 403 `account_deleted`**, where they answered 401 `unauthenticated`. A project with client code that treats every 403 on a stale tab as "not allowed" gets the right behaviour from the browser guard; code of its own may need to handle the new code.
+- **`withAccountDisabledGuard(fetch, onEnded, origin)`: `onEnded` now receives the type** (`0` disabled, `1` removed), and `expelToAccountDisabledPage(type = 0)` goes to `/account-disabled?type=N` (`ACCOUNT_DISABLED_PATH` is still `/account-disabled`). A project with its own caller of either function passes or reads the type.
+
+No other contract changes. The database gains one table (migration 0009, additive).
+
+### What it adds
+
+1. **Deleted accounts, 403 `account_deleted`.** `src/shared/account-status.ts` gains `ACCOUNT_DELETED_CODE`, `ACCOUNT_DELETED_MESSAGE`, `accountDeletedBody()`, `isAccountDeletedBody()`, `parseAccountEndedType()` and `accountEndedPath()`. Migration `0009_deleted_account_sessions` adds `deleted_account_sessions` (`token`, `expires_at`, `created_at`; no foreign key, the user is gone): `deleteUser()` copies the user's unexpired session tokens, and any unexpired disable markers of a disabled user, into it before removing anything. `src/worker/lib/session-revocations.ts` replaces `isDisabledAccountSession()` with `endedAccountKind()` (one read answering both kinds; "disabled" ranks first), and adds `deleteMarkerQueries()` and `pruneExpiredDeleteMarkers()`. `src/worker/lib/account-disabled-gate.ts` replaces `carriesDisabledToken()` with `endedAccountOf()` and answers both kinds on the same paths (still read only when a request has no session). The cron (`expired-auth-rows.ts`) and the next delete prune expired markers.
+2. **The account page says which.** `/account-disabled?type=1` shows "Account removed" (`accountRemoved.title`, `.body`, `.back` in `i18n.ts`); `?type=0` or no parameter is unchanged (`src/react-app/pages/auth/AccountDisabled.tsx`, `src/react-app/lib/auth/account-disabled.ts`).
+3. **`runAtomically(db, queries)`** in `src/worker/db/index.ts`: runs compiled Kysely queries as one unit, as a `D1Database.batch` on D1 (which has no interactive transactions) and as a transaction on PostgreSQL and MySQL. `createDb()` now remembers the D1 binding of each Kysely it makes (a `WeakMap`), which is how `runAtomically` finds it; it throws for a Kysely not made by `createDb()`. Statements in a batch cannot read each other's results.
+4. **The demo toast is plain** (D35). `DEMO_READ_ONLY_CODE` joins `src/shared/http-contract.ts` (and `src/worker/middleware/demo.ts` uses it); `describeError()` in `src/react-app/lib/http/interceptor.ts` returns the message alone for that code, with no "HTTP 403 · demo_read_only" line, which other errors still get outside production. The console line keeps the detail.
+5. **Tests and E2E:** `test/account-deleted.test.ts` (every delete path, atomic rollback, one gate read, pruning, portable SQL), a cross-db case in `test/support/cross-db-suite.ts` (markers and rollback on PostgreSQL; MySQL when `TEST_MYSQL_URL` is set), the guard and `describeError` cases in `test/account-disabled-guard.test.ts` and `test/http-layer.test.ts`; Playwright specs `e2e/account-ended.spec.ts` and `e2e/demo-toast.spec.ts` with `e2e/support/accounts.ts`, saving screenshots under `e2e/evidence/<spec>/` (gitignored).
+6. **Docs:** `docs/MECHANISMS.md` ("Deleted accounts"), `docs/ADMIN.md`, `docs/DATABASES.md` (transactions row), the README.
+
+### Required actions
+
+- **Take** the new files:
+  - `src/worker/db/migrations/incremental/0009_deleted_account_sessions.ts`
+  - `test/account-deleted.test.ts`
+  - `e2e/account-ended.spec.ts`, `e2e/demo-toast.spec.ts` and `e2e/support/accounts.ts`
+- **Take** the changed starter-owned files, re-applying local edits: `src/worker/db/index.ts`, `src/worker/middleware/demo.ts`, `test/support/cross-db-suite.ts` and `test/migrations.test.ts` (its D1 database now comes from `createDb()`, so `runAtomically` can find the binding).
+- **Merge** the shared and project-owned files:
+  - `src/worker/db/migrations/baseline.ts` and `src/worker/db/migrations/index.ts` (the table and the 0009 registration);
+  - `src/worker/types/database.ts` (`deleted_account_sessions`);
+  - `src/worker/lib/users.ts`, `src/worker/lib/login-log.ts`, `src/worker/lib/session-revocations.ts`, `src/worker/lib/account-disabled-gate.ts` and `src/worker/lib/expired-auth-rows.ts`;
+  - `src/shared/account-status.ts` and `src/shared/http-contract.ts`;
+  - `src/react-app/lib/auth/account-disabled.ts`, `src/react-app/lib/http/interceptor.ts`, `src/react-app/lib/i18n.ts` and `src/react-app/pages/auth/AccountDisabled.tsx`;
+  - `test/account-disabled-guard.test.ts` and `test/http-layer.test.ts`;
+  - `.gitignore` (add `e2e/evidence/`), the docs above and `README.md`.
+- **Run the migration:** `npm run db:migrate` locally; then `db:migrate:preview:safe` and `db:migrate:production:safe` after deploying (additive: a new table, so the previous code keeps working). If the project already has a migration numbered 0009, number this one next and keep its `legacyName` consistent in `baseline.ts`.
+- A project with **its own delete paths** (a bulk wipe, a script) that must leave open tabs a clear answer calls `deleteUser()` rather than deleting the rows itself; `DELETE /api/cli/users` (delete all) still removes rows directly and writes no markers.
+- A project that **translated** the starter adds these i18n keys to its catalogues: `accountRemoved.title`, `accountRemoved.body` and `accountRemoved.back`.
+- **Do not** add a Durable Object for this: the markers are a table, read only on the failed path.
+- `package.json`: only `starter.version` changes; procedure step 9 sets it.
+
+---
+
 ## 3.11.0 — 2026-11-08
 
 > **3.9.0 and 3.10.0 were published inside the v3.8.0 tag.** The release tagged v3.8.0 was cut after the 3.9.0 and 3.10.0 entries had been written, so it contains them too. A project on 3.8.0 (the `v3.8.0` tag) already has them: upgrading from there, apply only this entry. A project on 3.7.0 or earlier applies 3.8.0, 3.9.0, 3.10.0 and this one, as usual. From this release on, the release command refuses a version that is not the newest entry here.

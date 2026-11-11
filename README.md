@@ -93,7 +93,7 @@ And it stays useful after day one. The parts that are easy to get subtly wrong â
 | **Zero-downtime migrations** | Schema changes ship without taking the app down |
 | **Maintenance mode** | Planned or emergency, and users don't lose what they were doing |
 | **Sign-in log** | Who signed in, and who tried |
-| **Sessions that don't lose work** | A session that ends under an open page asks the user to sign in again in a dialog, by their own method (password or Google), and replays what was waiting. A disabled account is told so; a tab left open under another account cannot act as it |
+| **Sessions that don't lose work** | A session that ends under an open page asks the user to sign in again in a dialog, by their own method (password or Google), and replays what was waiting. A disabled or deleted account is told so; a tab left open under another account cannot act as it |
 | **Global error handling** | Every API error is handled centrally â€” no error-handling code is needed at call sites, except when specific status codes need special handling. Standard behaviour is provided for most status codes, maintenance mode and network conditions |
 | **Offline support** | While offline, requests are answered from local data by your handlers, or held and resumed in order when the connection returns; `online` / `offline` events and state |
 | **Auto-update** | Open tabs learn about a new release and move to it without losing work |
@@ -310,6 +310,7 @@ If wrangler is logged in, you can do it from the command line:
 - Sessions expire after a configurable idle time (`config.auth.session`, 12 hours by default); polling routes marked `background` read the session without keeping it alive
 - When a session ends under an open page, a re-login dialog follows the account's sign-in method (password, a Google popup, or a method the app registers); the requests that failed meanwhile are held and replayed after the sign-in, so nothing typed is lost
 - Disabled accounts get a clear 403 and their open tabs move to an "account disabled" page; the sign-in form only says so after a correct password, so it never reveals which accounts exist
+- Deleting a user is atomic (the user, their sessions and the sign-in log row go together or not at all), and a deleted account's open tabs move to an "account removed" page
 - Each tab is bound to its session: a tab left open while another account signed in is refused (409) and reloads with a notice, instead of acting as the new account
 - Protected routes with seamless authentication overlay that prevents content flashing and needless page reloads
 - CLI user management (create, list, view, edit, delete, activate) for local and remote environments, with positional env shorthand (`npm run auth list-users production`)
@@ -360,7 +361,7 @@ A client/server app goes wrong in a handful of predictable ways. The starter han
 |---|---|---|
 | The server refuses a request (4xx) | the server's message, as a toast | No |
 | The session has expired (401) | a re-login dialog over the page; what failed meanwhile is replayed after the sign-in | No |
-| The account was disabled (403) | a page saying so | No |
+| The account was disabled or deleted (403) | a page saying so | No |
 | Another account signed in elsewhere in the browser (409) | the tab reloads, with a notice | No |
 | The server fails (5xx) | a generic message with a reference to quote | No |
 | The connection drops | a banner counting down to the next attempt | While requests are waiting |

@@ -77,10 +77,13 @@ export const defaultMessages = {
 	"session.reauthDone": "You are signed in. You can close this window.",
 	"session.replaced": "The previous session in this tab was ended.",
 
-	// A disabled account (lib/auth/account-disabled.ts, pages/auth/AccountDisabled.tsx)
+	// A disabled or removed account (lib/auth/account-disabled.ts, pages/auth/AccountDisabled.tsx): `?type=0` and `?type=1`
 	"accountDisabled.title": "Account disabled",
 	"accountDisabled.body": "Your account has been disabled and can no longer use the app. Contact an administrator if you need help.",
 	"accountDisabled.back": "Back to sign-in",
+	"accountRemoved.title": "Account removed",
+	"accountRemoved.body": "Your account has been removed. Contact an administrator if you need help.",
+	"accountRemoved.back": "Sign out",
 
 	// Action buttons and their toasts (components/actions/)
 	"actions.save": "Save",

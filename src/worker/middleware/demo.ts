@@ -4,6 +4,7 @@ import type { AppEnv } from "../types/env";
 import { fail, failForAuthClient } from "../lib/errors";
 import { createDb } from "../db";
 import { ROLES, type Role } from "../../shared/roles";
+import { DEMO_READ_ONLY_CODE } from "../../shared/http-contract";
 
 /**
  * Demo mode: the app as a public, read-only showcase.
@@ -71,7 +72,7 @@ export async function demoMiddleware(c: AppContext, next: () => Promise<void>) {
 	if (ALLOWED_WRITES.some((prefix) => c.req.path.startsWith(prefix))) return next();
 
 	const message = "This is a read-only demo: changes are not saved.";
-	const options = { code: "demo_read_only", level: "info", log: `demo: refused ${c.req.method} ${c.req.path}` } as const;
+	const options = { code: DEMO_READ_ONLY_CODE, level: "info", log: `demo: refused ${c.req.method} ${c.req.path}` } as const;
 	return c.req.path.startsWith("/api/auth/") ? failForAuthClient(c, 403, message, options) : fail(c, 403, message, options);
 }
 

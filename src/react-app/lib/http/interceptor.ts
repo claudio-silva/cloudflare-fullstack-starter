@@ -4,6 +4,7 @@ import {
 	APP_VERSION_HEADER,
 	CLIENT_INCOMPATIBLE_CODE,
 	CLIENT_VERSION_HEADER,
+	DEMO_READ_ONLY_CODE,
 	INTERNAL_ERROR_CODE,
 	type AlertLevel,
 	type ApiErrorBody,
@@ -166,6 +167,10 @@ export function describeError(
 			? translate(`error.${body.code}`, serverSays)
 			: serverSays
 		: t(status >= 500 ? "http.5xx" : known);
+
+	// Demo mode's write refusal is the app working as designed: say it plainly, with no status,
+	// code or reference even outside production (the console line in the layer keeps the detail).
+	if (fromApp && body?.code === DEMO_READ_ONLY_CODE) return { message, level };
 
 	const reference = body?.requestId ? t("http.reference", { id: body.requestId }) : undefined;
 	if (production) return { message, level, description: status >= 500 ? reference : undefined };
