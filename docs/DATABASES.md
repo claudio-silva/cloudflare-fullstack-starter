@@ -32,7 +32,6 @@ Differences the starter works around (and the helper it uses):
 | **Transactions.** D1 does not support interactive transactions (`db.transaction()` throws); PostgreSQL and MySQL do | One starter operation needs all-or-nothing, `deleteUser`, so `runAtomically()` (`src/worker/db/index.ts`) runs compiled queries as a `D1Database.batch` on D1 and as a transaction elsewhere; nothing else in the starter uses transactions. Your code on PostgreSQL/MySQL may |
 | **`RETURNING`.** Not available in MySQL | Starter code inserts, then selects |
 | **`LIKE` case sensitivity.** Insensitive on SQLite/MySQL, sensitive on PostgreSQL | `lower(col) like lower(?)` in the CLI user search |
-| **Random ids in SQL.** `INSERT ... SELECT` cannot call `crypto.randomUUID()` per row (the bulk delete's log rows): `dbUuid()` uses `gen_random_uuid()` on PostgreSQL (core from **PostgreSQL 13**; older servers need the `pgcrypto` extension, so 13 is the minimum), `uuid()` on MySQL and `randomblob` on SQLite | `dbUuid()` |
 | **Idempotent insert.** `ON CONFLICT DO NOTHING` (SQLite/PostgreSQL) vs `INSERT IGNORE` (MySQL) | `ignoreConflict()` |
 | **Upsert that adds.** `ON CONFLICT DO UPDATE` vs `ON DUPLICATE KEY UPDATE` | `ignoreConflict()` insert, then `update … set n = n + ?` (`user_stats` in `lib/login-log.ts`) |
 | **Date arithmetic.** Every database has its own | `dbSecondsBetween()` |

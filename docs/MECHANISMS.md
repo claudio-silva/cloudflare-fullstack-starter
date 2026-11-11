@@ -847,13 +847,13 @@ compiled queries and run by `runAtomically()` in `src/worker/db/index.ts`
 Use it for any code that must not stop halfway: build each statement with
 `.compile()`; the statements cannot read each other's results.
 
-The statement list is built once, by `deleteUsersQueries(db, scope)` in
-`src/worker/lib/users.ts`, for one user or for `"everyone"`; `deleteUser()` and
-`deleteAllUsers()` (the bulk wipe behind `DELETE /api/cli/users`, which answers
-`{ deletedCount }`) both run it, so they cannot drift. For everyone it is still
-one batch (D1 counts a batch as one query, so there is no per-call cap): the
-markers and the `user-deleted` log rows are written by `INSERT ... SELECT`
-(the log ids by the database, `dbUuid()`), then the tables are emptied.
+`deleteUser()` is the path for real deletions (admin area, CLI single user, self-delete).
+The development bulk wipe behind `DELETE /api/cli/users` (`auth delete-user --all`) is
+deliberately separate: `wipeAuthData()` is one atomic batch of plain DELETEs that empties
+the auth tables (sessions, session revocations, delete markers, verifications, accounts,
+users, the sign-in log and the per-user totals), a clean slate before a new round of
+tests. It writes no markers and no `user-deleted` rows, and the route answers 403 in
+production (`ENVIRONMENT`), as the CLI does. It answers `{ deletedCount }`.
 
 **Sign-in.** The password is checked first (`src/worker/lib/sign-in-guard.ts`).
 Better Auth's session hook (`databaseHooks.session.create.before`) refuses a
