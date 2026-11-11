@@ -1,8 +1,8 @@
 import bcrypt from "bcryptjs";
-import type { Kysely, Selectable } from "kysely";
+import type { CompiledQuery, Kysely, Selectable } from "kysely";
 import type { Database } from "../types/database";
-import { dbBool, dbNow, runAtomically } from "../db";
-import { recordSessionEnds, sessionsOf, userDeletedQuery, type RequestOrigin } from "./login-log";
+import { databaseKind, dbBool, dbNow, runAtomically, type DatabaseKind } from "../db";
+import { allUsersDeletedQuery, recordSessionEnds, sessionsOf, userDeletedQuery, type RequestOrigin } from "./login-log";
 import { deleteMarkerQueries } from "./session-revocations";
 import { ROLES, hasRole, type Role } from "../../shared/roles";
 
@@ -87,12 +87,58 @@ export async function setPassword(db: Db, user: { id: string; email: string }, p
 		.execute();
 }
 
+/** Whose rows a delete removes: one user, or "everyone" (the bulk wipe). */
+export type DeleteScope = { id: string; email: string } | "everyone";
+
+/**
+ * The statements of a delete, in order, as compiled queries for one atomic batch (`runAtomically`).
+ * The one builder behind `deleteUser` and `deleteAllUsers`, so the two cannot drift: the scope only
+ * changes which rows each statement selects.
+ *
+ *  1. prune the expired delete markers, then write a marker per unexpired session and per unexpired
+ *     disable marker (`deleteMarkerQueries`, lib/session-revocations.ts);
+ *  2. record the deletion in the sign-in log: `userDeletedQuery` for one user, `allUsersDeletedQuery`
+ *     (one `INSERT ... SELECT`, a row per user) for everyone;
+ *  3. delete the sessions, disable markers, verifications (by the user's email; for everyone, those of any
+ *     user's email), accounts, and the users.
+ *
+ * Markers and log rows come first: they read the rows the later statements delete.
+ */
+export function deleteUsersQueries(
+	db: Db,
+	scope: DeleteScope,
+	by?: { actorId: string | null; origin: RequestOrigin },
+	now = new Date(),
+	kind: DatabaseKind = databaseKind,
+): CompiledQuery[] {
+	if (scope === "everyone") {
+		return [
+			...deleteMarkerQueries(db, null, now, kind),
+			allUsersDeletedQuery(db, by?.actorId ?? null, by?.origin, now, kind),
+			db.deleteFrom("sessions").compile(),
+			db.deleteFrom("session_revocations").compile(),
+			db.deleteFrom("verifications").where("identifier", "in", (eb) => eb.selectFrom("users").select("users.email")).compile(),
+			db.deleteFrom("accounts").compile(),
+			db.deleteFrom("users").compile(),
+		];
+	}
+	return [
+		...deleteMarkerQueries(db, scope.id, now, kind),
+		userDeletedQuery(db, scope, by?.actorId ?? null, by?.origin),
+		db.deleteFrom("sessions").where("userId", "=", scope.id).compile(),
+		db.deleteFrom("session_revocations").where("user_id", "=", scope.id).compile(),
+		db.deleteFrom("verifications").where("identifier", "=", scope.email).compile(),
+		db.deleteFrom("accounts").where("userId", "=", scope.id).compile(),
+		db.deleteFrom("users").where("id", "=", scope.id).compile(),
+	];
+}
+
 /**
  * Deletes the user with everything that refers to them, in one atomic batch
  * (`runAtomically`): if any statement is refused, nothing was changed, so a failed delete
  * never leaves a user without an account, or a record of a delete that did not happen.
  *
- * The batch, in order: prunes expired delete markers; writes a marker per unexpired session
+ * The batch (`deleteUsersQueries`): prunes expired delete markers; writes a marker per unexpired session
  * (and per unexpired disable marker, for a user who was disabled first), so the deleted user's
  * open tabs are told 403 `account_deleted` rather than a bare 401 (lib/session-revocations.ts);
  * records the deletion in the sign-in log (their history and totals stay); then deletes the sessions,
@@ -102,15 +148,18 @@ export async function setPassword(db: Db, user: { id: string; email: string }, p
  * Every delete path (admin area, CLI, the profile page) goes through here.
  */
 export async function deleteUser(db: Db, user: { id: string; email: string }, by?: { actorId: string | null; origin: RequestOrigin }): Promise<void> {
-	await runAtomically(db, [
-		...deleteMarkerQueries(db, user.id),
-		userDeletedQuery(db, user, by?.actorId ?? null, by?.origin),
-		db.deleteFrom("sessions").where("userId", "=", user.id).compile(),
-		db.deleteFrom("session_revocations").where("user_id", "=", user.id).compile(),
-		db.deleteFrom("verifications").where("identifier", "=", user.email).compile(),
-		db.deleteFrom("accounts").where("userId", "=", user.id).compile(),
-		db.deleteFrom("users").where("id", "=", user.id).compile(),
-	]);
+	await runAtomically(db, deleteUsersQueries(db, user, by));
+}
+
+/**
+ * Deletes every user, exactly as `deleteUser` deletes one (same statements, `deleteUsersQueries`), but set-based:
+ * one batch for all of them, whatever their number, atomic like the single delete. Returns how many users there were
+ * just before the batch. (D1 counts a batch as one query, so there is no per-call cap.)
+ */
+export async function deleteAllUsers(db: Db, by?: { actorId: string | null; origin: RequestOrigin }): Promise<number> {
+	const row = await db.selectFrom("users").select((eb) => eb.fn.countAll<number | string>().as("n")).executeTakeFirst();
+	await runAtomically(db, deleteUsersQueries(db, "everyone", by));
+	return Number(row?.n ?? 0);
 }
 
 /**

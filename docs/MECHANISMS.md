@@ -847,6 +847,14 @@ compiled queries and run by `runAtomically()` in `src/worker/db/index.ts`
 Use it for any code that must not stop halfway: build each statement with
 `.compile()`; the statements cannot read each other's results.
 
+The statement list is built once, by `deleteUsersQueries(db, scope)` in
+`src/worker/lib/users.ts`, for one user or for `"everyone"`; `deleteUser()` and
+`deleteAllUsers()` (the bulk wipe behind `DELETE /api/cli/users`, which answers
+`{ deletedCount }`) both run it, so they cannot drift. For everyone it is still
+one batch (D1 counts a batch as one query, so there is no per-call cap): the
+markers and the `user-deleted` log rows are written by `INSERT ... SELECT`
+(the log ids by the database, `dbUuid()`), then the tables are emptied.
+
 **Sign-in.** The password is checked first (`src/worker/lib/sign-in-guard.ts`).
 Better Auth's session hook (`databaseHooks.session.create.before`) refuses a
 disabled user, and Better Auth then answers 401 `FAILED_TO_CREATE_SESSION`,

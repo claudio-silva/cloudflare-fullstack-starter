@@ -5,7 +5,7 @@ import { app } from "../src/worker/index";
 import { createDb } from "../src/worker/db";
 import { pruneExpiredAuthRows } from "../src/worker/lib/expired-auth-rows";
 import { deleteMarkerQueries } from "../src/worker/lib/session-revocations";
-import { deleteUser } from "../src/worker/lib/users";
+import { deleteAllUsers, deleteUser, deleteUsersQueries } from "../src/worker/lib/users";
 import type { Database } from "../src/worker/types/database";
 import { isAccountDeletedBody } from "../src/shared/account-status";
 
@@ -269,55 +269,112 @@ describe("the delete markers are portable", () => {
 	});
 });
 
+describe("the bulk delete is the same statement list, set-based, on every dialect", () => {
+	const by = { actorId: null, origin: { ip: "203.0.113.9", userAgent: "cli", country: null } };
+	const sqls = (kind: "sqlite" | "mysql" | "postgres", scope: Parameters<typeof deleteUsersQueries>[1]) =>
+		deleteUsersQueries(compiling(kind), scope, by, new Date("2030-01-01"), kind).map((q) => q.sql.toLowerCase());
+
+	it("has the same nine steps for one user and for everyone, in the same order", () => {
+		const step = (s: string) => s.replace(/\s.*/, "") + " " + (s.match(/(?:into|from) "?(\w+)/)?.[1] ?? "");
+		for (const kind of ["sqlite", "mysql", "postgres"] as const) {
+			const one = sqls(kind, { id: "u1", email: "a@example.com" }).map(step);
+			expect(sqls(kind, "everyone").map(step)).toEqual(one);
+			expect(one).toHaveLength(9);
+		}
+	});
+
+	it("for everyone, selects from the tables instead of binding one user", () => {
+		for (const kind of ["sqlite", "mysql", "postgres"] as const) {
+			const all = sqls(kind, "everyone");
+			expect(all.filter((s) => s.startsWith("insert")).every((s) => s.includes(" select "))).toBe(true);
+			expect(all.find((s) => s.includes("login_events"))).toContain("from");
+			expect(all.find((s) => s.includes("from \"verifications\"") || s.includes("from `verifications`"))).toMatch(/in \(select/);
+			for (const s of all.filter((x) => /(sessions|accounts|users|session_revocations)[`"]?$/.test(x))) expect(s).not.toContain("where");
+		}
+	});
+
+	it("generates the log ids in the database, per dialect", () => {
+		const log = (kind: "sqlite" | "mysql" | "postgres") => sqls(kind, "everyone").find((s) => s.includes("login_events"))!;
+		expect(log("mysql")).toContain("uuid()");
+		expect(log("postgres")).toContain("gen_random_uuid()");
+		expect(log("sqlite")).toContain("randomblob");
+		expect(log("postgres")).toContain("cast(");
+	});
+});
+
 // Last in the file: it removes every user of this file's database.
 describe("the bulk wipe (DELETE /api/cli/users) is a delete like any other", () => {
 	const wipe = async () => {
 		const res = await app.request("/api/cli/users", { method: "DELETE", headers: cliKey }, local);
 		expect(res.status).toBe(200);
-		return (await res.json()) as { success: boolean; deletedCount: number; remaining: number };
+		return (await res.json()) as { success: boolean; deletedCount: number; remaining?: number };
 	};
+	const origin0 = { ip: null, userAgent: null, country: null };
+	const count = async (table: "users" | "sessions" | "accounts" | "session_revocations") => (await db.selectFrom(table).selectAll().execute()).length;
 
-	it("deletes a capped batch per call, repeats until none remain, and every user's tabs are told 403 account_deleted", async () => {
+	it("a batch the database refuses changes nothing, for every user", async () => {
+		const u = await newUser();
+		const cookie = await signIn(u.email);
+		await env.DB.exec("create table if not exists wipe_probe (id integer primary key, user_id text not null references users(id))");
+		await env.DB.prepare("insert into wipe_probe (user_id) values (?)").bind(u.id).run(); // no cascade: the users delete, the batch's last statement, is refused
+		const state = async () => ({
+			users: await count("users"),
+			sessions: await count("sessions"),
+			accounts: await count("accounts"),
+			markers: (await markers()).length,
+			log: (await db.selectFrom("login_events").select("id").where("event", "=", "user-deleted").execute()).length,
+		});
+		const before = await state();
+		expect(before.users).toBeGreaterThan(1);
+
+		await expect(deleteAllUsers(db, { actorId: null, origin: origin0 })).rejects.toThrow();
+		expect(await state()).toEqual(before);
+		expect((await ping(cookie)).status).toBe(200); // the tab still has its session
+		const res = await app.request("/api/cli/users", { method: "DELETE", headers: cliKey }, local);
+		expect(res.status).toBeGreaterThanOrEqual(500);
+		expect(await state()).toEqual(before);
+		await env.DB.exec("drop table wipe_probe");
+	});
+
+	it("deletes more than four users, a disabled-then-deleted one included, in one call", async () => {
 		const cookies: string[] = [];
 		const emails: string[] = [];
 		for (let i = 0; i < 6; i++) {
 			const u = await newUser();
 			emails.push(u.email);
 			cookies.push(await signIn(u.email));
+			await db.insertInto("verifications").values({ id: `wipe-v-${u.id}`, identifier: u.email, value: "x", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }).execute();
 		}
-		const disabled = await newUser();
-		emails.push(disabled.email);
-		await db.insertInto("session_revocations").values({ token: "wipe-disabled-tok", user_id: disabled.id, reason: "account_disabled", expires_at: new Date(Date.now() + 3_600_000).toISOString(), created_at: new Date().toISOString() }).execute();
+		const off = await newUser();
+		emails.push(off.email);
+		const offCookie = await signIn(off.email);
+		const disable = await app.request(`/api/cli/users/${encodeURIComponent(off.email)}/enabled`, { method: "PUT", headers: { ...json, ...cliKey }, body: JSON.stringify({ enabled: false }) }, local);
+		expect(disable.status).toBe(200);
+		expect(await (await ping(offCookie)).json()).toMatchObject({ code: "account_disabled" });
+		cookies.push(offCookie);
+		await db.insertInto("verifications").values({ id: "wipe-v-other", identifier: "nobody-wipe@example.com", value: "x", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }).execute();
 
-		const before = (await db.selectFrom("users").select("id").execute()).length;
-		expect(before).toBeGreaterThan(4); // more users than one call may delete
+		const everyone = await db.selectFrom("users").select("email").execute();
+		const before = everyone.length;
+		expect(before).toBeGreaterThan(4);
+		const loginRowsBefore = (await db.selectFrom("login_events").select("id").where("event", "=", "user-deleted").execute()).length;
 
-		const first = await wipe();
-		expect(first).toMatchObject({ success: true, deletedCount: 4, remaining: before - 4 });
-		expect(first.remaining).toBeGreaterThan(0);
-		expect((await db.selectFrom("users").select("id").execute()).length).toBe(before - 4);
-
-		let deleted = first.deletedCount;
-		for (let calls = 1, last = first; last.remaining > 0; calls++) {
-			expect(calls).toBeLessThan(before); // always makes progress
-			last = await wipe();
-			deleted += last.deletedCount;
-		}
-		expect(deleted).toBe(before);
-		expect(await db.selectFrom("users").select("id").execute()).toEqual([]);
+		expect(await wipe()).toEqual({ success: true, message: "Deleted all users", deletedCount: before }); // one call, the exact count
+		for (const t of ["users", "sessions", "accounts", "session_revocations"] as const) expect(await count(t)).toBe(0);
+		expect((await db.selectFrom("verifications").select("identifier").execute()).map((r) => r.identifier)).toEqual(["nobody-wipe@example.com"]); // matching ones gone, an unrelated one kept
 
 		for (const cookie of cookies) await expectDeleted(await ping(cookie));
 		const left = await markers();
 		for (const cookie of cookies) expect(left).toContain(tokenOf(cookie));
-		expect(left).toContain("wipe-disabled-tok"); // a disabled user's markers carry over, as in a single delete
-		for (const email of emails) {
-			const rows = await db.selectFrom("login_events").select("id").where("email", "=", email).where("event", "=", "user-deleted").execute();
-			expect(rows).toHaveLength(1);
-		}
-		expect(await db.selectFrom("session_revocations").select("token").execute()).toEqual([]);
+		const rows = await db.selectFrom("login_events").select(["email", "user_id", "actor_id", "id"]).where("event", "=", "user-deleted").execute();
+		expect(rows).toHaveLength(loginRowsBefore + before); // one row per user
+		for (const { email } of everyone) expect(rows.filter((r) => r.email === email)).toHaveLength(1);
+		expect(new Set(rows.map((r) => r.id)).size).toBe(rows.length);
+		const wiped = new Set(everyone.map((u) => u.email));
+		expect(rows.filter((r) => wiped.has(r.email)).every((r) => r.actor_id === null && r.user_id !== null)).toBe(true); // no actor for the CLI
 	});
 
-	it("answers remaining 0 when there is nobody left", async () => {
-		expect(await wipe()).toMatchObject({ deletedCount: 0, remaining: 0 });
+	it("answers deletedCount 0 when there is nobody left", async () => {
+		expect(await wipe()).toMatchObject({ success: true, deletedCount: 0 });
 	});
 });

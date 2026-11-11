@@ -5,7 +5,7 @@ import type { Database } from "../types/database";
 import type { AppBindings, AppContext } from "../types/context";
 import { createDb, databaseKind, dbBool, dbNow, toIso } from "../db";
 import { clearSessionMarkers, markSessionsDisabled } from "../lib/session-revocations";
-import { createPasswordUser, deleteUser, liveSessionsFor, revokeSession, revokeSessions, setPassword, statsFor, wouldRemoveLastAdmin } from "../lib/users";
+import { createPasswordUser, deleteAllUsers, deleteUser, liveSessionsFor, revokeSession, revokeSessions, setPassword, statsFor, wouldRemoveLastAdmin } from "../lib/users";
 import { requestOrigin } from "../lib/login-log";
 import { listUserSessions } from "../lib/user-sessions";
 import { ROLES, hasRole, type Role } from "../../shared/roles";
@@ -425,22 +425,10 @@ cli.delete("/users/:email", async (c) => {
 	return c.json({ success: true, message: "User deleted successfully" });
 });
 
-/**
- * Users one `DELETE /api/cli/users` call deletes. Each `deleteUser` is one batch of 9 D1 statements and a
- * Worker invocation may run only 50 D1 queries on the Free plan (1000 on Paid), so 4 users (36 statements,
- * plus the 2 reads below) always fit; the caller repeats the call until `remaining` is 0.
- */
-const DELETE_USERS_PER_CALL = 4;
-
 cli.delete("/users", async (c) => {
-	const db = createDb(c.env);
-	// One atomic deleteUser per user, so every open tab is told 403 `account_deleted` and each delete is logged.
-	const users = await db.selectFrom("users").select(["id", "email"]).orderBy("id").limit(DELETE_USERS_PER_CALL).execute();
-	const origin = requestOrigin(c);
-	for (const user of users) await deleteUser(db, user, { actorId: null, origin });
-	const left = await db.selectFrom("users").select((eb) => eb.fn.countAll<number | string>().as("n")).executeTakeFirst();
-	const remaining = Number(left?.n ?? 0);
-	return c.json({ success: true, message: remaining === 0 ? "Deleted all users" : "Deleted some users; call again", deletedCount: users.length, remaining });
+	// One atomic, set-based batch for every user (deleteAllUsers): every open tab is told 403 `account_deleted` and each delete is logged.
+	const deletedCount = await deleteAllUsers(createDb(c.env), { actorId: null, origin: requestOrigin(c) });
+	return c.json({ success: true, message: "Deleted all users", deletedCount });
 });
 
 // Database administration (same API-key protection as user management).

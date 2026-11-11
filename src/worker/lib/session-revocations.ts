@@ -1,7 +1,7 @@
 import { getSessionCookie } from "better-auth/cookies";
 import { type CompiledQuery, type Kysely, sql } from "kysely";
 import type { Database, Timestamp } from "../types/database";
-import { databaseKind, dbBool, dbTime as at, ignoreConflict, type DatabaseKind } from "../db";
+import { dbBool, dbBoundTime, dbTime as at, ignoreConflict, type DatabaseKind } from "../db";
 import { ACCOUNT_DISABLED_CODE } from "../../shared/account-status";
 
 /**
@@ -59,39 +59,40 @@ export async function pruneExpiredSessionMarkers(db: Db, now = new Date()): Prom
 
 /**
  * The statements that write a delete's markers, as compiled queries for the
- * delete's one atomic batch (`deleteUser`, lib/users.ts); they are not run on their own.
+ * delete's one atomic batch (`deleteUsersQueries`, lib/users.ts); they are not run on their own.
  *
- * Two sources, before the rows go: the user's unexpired sessions, and (a disabled
+ * Two sources, before the rows go: the unexpired sessions, and (a disabled
  * user has no sessions left, the disable removed them) the unexpired disable
  * markers, which the delete would otherwise drop with the user, leaving the idle
- * tabs of a disabled-then-deleted account a bare 401.
+ * tabs of a disabled-then-deleted account a bare 401. `userId` is the one user they
+ * are for, or null for every user (the same two inserts without the filter).
  */
-export function deleteMarkerQueries(db: Db, userId: string, now = new Date(), kind?: DatabaseKind): CompiledQuery[] {
+export function deleteMarkerQueries(db: Db, userId: string | null, now = new Date(), kind?: DatabaseKind): CompiledQuery[] {
 	const live = at(now, kind);
-	// The insert's `created_at`, a bound value inside INSERT ... SELECT: PostgreSQL types a bare parameter
-	// there as text and refuses it for a timestamptz column, so it is cast. No database default
-	// supplies it: MySQL rejects `datetime(3) default current_timestamp` (it needs `current_timestamp(3)`),
-	// and SQLite's would not write the ISO strings the rest of the tables hold.
-	const created = (kind ?? databaseKind) === "postgres" ? sql<Timestamp>`cast(${live} as timestamptz)` : sql<Timestamp>`${live}`;
+	// The insert's `created_at`: a bound value inside INSERT ... SELECT, so cast on PostgreSQL (see dbBoundTime).
+	const created = dbBoundTime(now, kind);
 	const prune = db.deleteFrom("deleted_account_sessions").where("expires_at", "<=", live).compile();
 	const fromSessions = ignoreConflict(
 		db
 			.insertInto("deleted_account_sessions")
 			.columns(["token", "expires_at", "created_at"])
-			.expression((eb) => eb.selectFrom("sessions").select(["sessions.token", "sessions.expiresAt", created.as("created_at")]).where("sessions.userId", "=", userId).where("sessions.expiresAt", ">", live)),
+			.expression((eb) => {
+				const q = eb.selectFrom("sessions").select(["sessions.token", "sessions.expiresAt", created.as("created_at")]).where("sessions.expiresAt", ">", live);
+				return userId === null ? q : q.where("sessions.userId", "=", userId);
+			}),
 		kind,
 	).compile();
 	const fromRevocations = ignoreConflict(
 		db
 			.insertInto("deleted_account_sessions")
 			.columns(["token", "expires_at", "created_at"])
-			.expression((eb) =>
-				eb
+			.expression((eb) => {
+				const q = eb
 					.selectFrom("session_revocations")
 					.select(["session_revocations.token", "session_revocations.expires_at", created.as("created_at")])
-					.where("session_revocations.user_id", "=", userId)
-					.where("session_revocations.expires_at", ">", live),
-			),
+					.where("session_revocations.expires_at", ">", live);
+				return userId === null ? q : q.where("session_revocations.user_id", "=", userId);
+			}),
 		kind,
 	).compile();
 	return [prune, fromSessions, fromRevocations];

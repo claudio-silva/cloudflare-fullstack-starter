@@ -61,14 +61,9 @@ export function createDeleteUserCommand(): Command {
 						}
 					}
 
-					// The server deletes a few users per call (the D1 query limit of one invocation): repeat until none are left.
-					let deleted = 0;
-					for (;;) {
-						const result = await db.deleteAllUsers();
-						deleted += result.deletedCount ?? 0;
-						if (!result.remaining) break;
-						if (!result.deletedCount) throw new Error(`No progress deleting users (${result.remaining} remain)`);
-					}
+					// One atomic call on the server, whatever the number of users.
+					const result = await db.deleteAllUsers();
+					const deleted = result.deletedCount ?? 0;
 					printSuccess(`Successfully deleted all users (${deleted} users)`);
 				} else if (email) {
 					const user = await db.getUser(email);
