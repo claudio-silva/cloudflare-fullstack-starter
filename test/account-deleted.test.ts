@@ -307,7 +307,7 @@ describe("the bulk wipe (DELETE /api/cli/users) is a delete like any other", () 
 	const wipe = async () => {
 		const res = await app.request("/api/cli/users", { method: "DELETE", headers: cliKey }, local);
 		expect(res.status).toBe(200);
-		return (await res.json()) as { success: boolean; deletedCount: number; remaining?: number };
+		return (await res.json()) as { success: boolean; deletedCount: number };
 	};
 	const origin0 = { ip: null, userAgent: null, country: null };
 	const count = async (table: "users" | "sessions" | "accounts" | "session_revocations") => (await db.selectFrom(table).selectAll().execute()).length;
