@@ -59,6 +59,37 @@ export function routeHostname(tomlPath: string, env: DeployEnv): string {
 	return pattern.split("/")[0];
 }
 
+/** The Worker's top-level `name` in wrangler.toml: the project name, used to keep the maintenance rule's marker unique on a shared zone. */
+export function workerName(rootDir = process.cwd()): string {
+	const tomlPath = resolve(rootDir, "wrangler.toml");
+	if (!existsSync(tomlPath)) return "";
+	const root = parseToml(readFileSync(tomlPath, "utf-8")) as Record<string, unknown>;
+	return typeof root.name === "string" ? root.name : "";
+}
+
+/**
+ * Every hostname this project claims: each route pattern in wrangler.toml
+ * (top level and every `[env.*]`) plus the hostnames set in deploy.config.ts.
+ * `bin/maintenance.ts` refuses any other, so an override such as
+ * DEPLOY_MAINTENANCE_HOSTNAME cannot point it at another app on the zone.
+ */
+export function ownHostnames(rootDir = process.cwd()): Set<string> {
+	const hosts = new Set<string>(Object.values(deployConfig.maintenance.hostname).filter(Boolean));
+	const tomlPath = resolve(rootDir, "wrangler.toml");
+	if (!existsSync(tomlPath)) return hosts;
+	const root = parseToml(readFileSync(tomlPath, "utf-8")) as Record<string, unknown>;
+	const blocks = [root, ...Object.values((root.env ?? {}) as Record<string, Record<string, unknown>>)];
+	for (const block of blocks) {
+		const routes = [...(Array.isArray(block.routes) ? block.routes : []), ...(block.route ? [block.route] : [])];
+		for (const route of routes as ({ pattern?: string } | string)[]) {
+			const pattern = typeof route === "string" ? route : (route.pattern ?? "");
+			const host = pattern.split("/")[0];
+			if (host) hosts.add(host);
+		}
+	}
+	return hosts;
+}
+
 export function loadDeployConfig(env: DeployEnv, rootDir = process.cwd()): ResolvedDeployConfig {
 	const fileEnv = parseEnvFile(resolve(rootDir, `.env.${env}`));
 	const pick = (key: string) => process.env[key] ?? fileEnv[key] ?? "";

@@ -29,11 +29,17 @@
  *   tsx bin/maintenance.ts <on|off|status> --env <preview|production> [--dry-run]
  */
 
-import { loadDeployConfig, cloudflareCredentials, type DeployEnv } from "./lib/deploy-config";
+import { loadDeployConfig, cloudflareCredentials, ownHostnames, workerName, type DeployEnv } from "./lib/deploy-config";
+import { maintenanceMarker, planMaintenanceWrite, type RedirectRule } from "./lib/maintenance-rule";
 
 const CF_API = "https://api.cloudflare.com/client/v4";
-/** Marks the rules we own, so other rules in the same ruleset are never touched. */
-const MARKER = "maintenance (managed by bin/maintenance.ts)";
+/**
+ * The app name in the rule's marker: the Worker name from wrangler.toml, so it
+ * stays unique when several apps share one zone; each environment has its own
+ * marker (see `bin/lib/maintenance-rule.ts`). Renaming the Worker changes the
+ * marker, so turn maintenance off and delete the old rule before you do.
+ */
+const APP = workerName();
 
 type CfResponse<T> = { success?: boolean; result?: T; errors?: { message: string }[] };
 
@@ -77,48 +83,35 @@ function buildExpression(
 	return `(${clauses.join(" and ")})`;
 }
 
-type RulesetRule = { id?: string; description?: string; enabled?: boolean; [k: string]: unknown };
-type Ruleset = { id: string; rules?: RulesetRule[] };
+type Ruleset = { id: string; rules?: RedirectRule[] };
 
-/** The API returns fields it refuses on write; echoing them back fails the PUT. */
-const SERVER_MANAGED = ["id", "version", "last_updated", "ref"] as const;
-function forWriting(rule: RulesetRule): RulesetRule {
-	const out: RulesetRule = {};
-	for (const [key, value] of Object.entries(rule)) {
-		if (!SERVER_MANAGED.includes(key as (typeof SERVER_MANAGED)[number])) out[key] = value;
-	}
-	return out;
-}
+const PHASE = "http_request_dynamic_redirect";
 
-async function redirectEntrypoint(token: string, zoneId: string): Promise<Ruleset> {
-	const phase = "http_request_dynamic_redirect";
+/** The zone's redirect ruleset, or null when it does not exist yet. Read-only. */
+async function readEntrypoint(token: string, zoneId: string): Promise<Ruleset | null> {
 	try {
-		return await cf<Ruleset>(token, "GET", `/zones/${zoneId}/rulesets/phases/${phase}/entrypoint`);
+		return await cf<Ruleset>(token, "GET", `/zones/${zoneId}/rulesets/phases/${PHASE}/entrypoint`);
 	} catch (error) {
 		// Only a missing ruleset justifies creating one. Anything else — above
 		// all a 403 from a token without zone scope — must surface as itself,
 		// or a permissions problem masquerades as "first run".
 		if (!(error instanceof CfError) || error.status !== 404) throw error;
-		return await cf<Ruleset>(token, "POST", `/zones/${zoneId}/rulesets`, {
-			name: "default",
-			kind: "zone",
-			phase,
-			rules: [],
-		});
+		return null;
 	}
 }
 
 async function applyRedirect(
+	env: DeployEnv,
 	token: string,
 	zoneId: string,
+	hostname: string,
 	expression: string,
 	target: string,
 	enabled: boolean,
 	dryRun: boolean,
 ): Promise<void> {
-	const ruleset = await redirectEntrypoint(token, zoneId);
-	const others = (ruleset.rules ?? []).filter((r) => r.description !== MARKER);
-	const ours: RulesetRule = {
+	const marker = maintenanceMarker(APP, env);
+	const ours: RedirectRule = {
 		action: "redirect",
 		action_parameters: {
 			from_value: {
@@ -128,21 +121,47 @@ async function applyRedirect(
 			},
 		},
 		expression,
-		description: MARKER,
+		description: marker,
 		enabled,
 	};
-	if (dryRun) {
-		console.log(`[dry-run] PUT ruleset ${ruleset.id} with ${others.length} existing rule(s) + ours (enabled=${enabled})`);
+
+	const ruleset = await readEntrypoint(token, zoneId);
+	if (!ruleset) {
+		const path = `/zones/${zoneId}/rulesets`;
+		if (dryRun) {
+			console.log(`[dry-run] POST ${path} (new ${PHASE} ruleset holding only our rule, enabled=${enabled})`);
+			return;
+		}
+		await cf(token, "POST", path, { name: "default", kind: "zone", phase: PHASE, rules: [ours] });
 		return;
 	}
-	const rules = [...others, ours].map(forWriting);
-	await cf(token, "PUT", `/zones/${zoneId}/rulesets/${ruleset.id}`, { rules });
+
+	// Single-rule endpoints: https://developers.cloudflare.com/ruleset-engine/rulesets-api/add-rule/
+	// and .../update-rule/. Other rules in the ruleset are not sent, so they cannot be altered.
+	// The PATCH carries the whole rule definition, as update-rule requires; adopting a
+	// legacy rule is that same PATCH, which also renames it to our marker.
+	const plan = planMaintenanceWrite(ruleset.rules ?? [], { marker, hostname });
+	const base = `/zones/${zoneId}/rulesets/${ruleset.id}/rules`;
+	const [method, path] = plan.kind === "create" ? ["POST", base] : ["PATCH", `${base}/${plan.ruleId}`];
+	if (dryRun) {
+		const note = plan.kind === "adopt-legacy" ? `, adopting legacy rule ${plan.ruleId} as "${marker}"` : "";
+		console.log(`[dry-run] ${method} ${path} (enabled=${enabled}${note}); other rules untouched`);
+		return;
+	}
+	await cf(token, method, path, ours);
 }
 
-async function readStatus(token: string, zoneId: string): Promise<boolean | null> {
-	const rules = (await redirectEntrypoint(token, zoneId)).rules ?? [];
-	const ours = rules.find((r) => r.description === MARKER);
-	return ours ? ours.enabled === true : null;
+/** On, off, or no rule yet; `legacy` when the rule found still carries the old shared marker. */
+async function readStatus(
+	env: DeployEnv,
+	token: string,
+	zoneId: string,
+	hostname: string,
+): Promise<{ on: boolean; legacy: boolean } | null> {
+	const rules = (await readEntrypoint(token, zoneId))?.rules ?? [];
+	const plan = planMaintenanceWrite(rules, { marker: maintenanceMarker(APP, env), hostname });
+	if (plan.kind === "create") return null;
+	return { on: plan.rule.enabled === true, legacy: plan.kind === "adopt-legacy" };
 }
 
 async function main(): Promise<void> {
@@ -173,6 +192,13 @@ async function main(): Promise<void> {
 			`No hostname for ${env}. Add a route under [env.${env}] in wrangler.toml, or set maintenance.hostname.${env}.`,
 		);
 	}
+	if (!APP) throw new Error("No top-level name in wrangler.toml; it names this app's maintenance rule.");
+	const own = ownHostnames();
+	if (!own.has(hostname)) {
+		throw new Error(
+			`Refusing: "${hostname}" is not one of this app's hostnames (${[...own].join(", ") || "none"}, from wrangler.toml and deploy.config.ts).`,
+		);
+	}
 	// `status` only reads, so it must work even before a target is configured.
 	if (action !== "status" && !redirectTo) {
 		throw new Error('mechanism "redirect" needs maintenance.redirectTo — a page hosted outside this Worker.');
@@ -184,20 +210,24 @@ async function main(): Promise<void> {
 	}
 
 	if (action === "status") {
-		const on = await readStatus(token, zoneId);
+		const status = await readStatus(env, token, zoneId, hostname);
 		console.log(
-			on === null
+			status === null
 				? `○ ${hostname}: no maintenance rule yet (${mechanism})`
-				: on
+				: status.on
 					? `● ${hostname}: MAINTENANCE IS ON (${mechanism})`
 					: `○ ${hostname}: live (${mechanism} rule present but disabled)`,
 		);
+		if (status?.legacy) {
+			console.log(`  The rule still has the old shared marker; the next on/off renames it to "${maintenanceMarker(APP, env)}".`);
+		}
 		return;
 	}
 
 	const enabled = action === "on";
 	const expression = buildExpression(hostname, bypassPaths, bypassExactPaths);
-	await applyRedirect(token, zoneId, expression, redirectTo, enabled, dryRun);
+	await applyRedirect(env, token, zoneId, hostname, expression, redirectTo, enabled, dryRun);
+	if (dryRun) return;
 	console.log(
 		enabled
 			? `● Maintenance ON for ${hostname} (${mechanism}). Bypass: ${[...bypassPaths, ...bypassExactPaths].join(", ")}`

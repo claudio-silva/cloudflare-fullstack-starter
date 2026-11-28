@@ -105,6 +105,8 @@ There is no `Retry-After` here — the redirect's headers are invisible to `fetc
 
 Needs the zone permission *Dynamic URL Redirects Write*; a Workers-scoped token fails with `Authentication error`. Set `mechanism: "none"` for `*.workers.dev`, which is not part of a zone.
 
+The zone may be shared with other apps, so the script adds or changes **only its own rule** (Cloudflare's single-rule POST / PATCH), never rewriting the ruleset, and refuses a hostname that is not one of this project's (wrangler.toml routes and `maintenance.hostname`). Each environment owns its rule, marked `maintenance (<wrangler name>-<env>, managed by bin/maintenance.ts)`, so toggling preview never replaces production's. A rule left by an older version under the shared marker `maintenance (managed by bin/maintenance.ts)` is adopted (renamed) by the environment whose hostname it targets; `status` says when that will happen. The plan is `bin/lib/maintenance-rule.ts`, tested in `test/scripts/maintenance-rule.test.ts`.
+
 ---
 
 ## The HTTP layer

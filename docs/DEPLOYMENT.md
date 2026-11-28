@@ -134,6 +134,8 @@ A Single Redirect rule at the zone, toggled through the Cloudflare API. One call
 
 The trade is honest: a redirect changes the URL, so the user cannot simply refresh. In an emergency that is the least of the problems.
 
+The zone may be shared with other apps, so the script adds or changes **only its own rule** (Cloudflare's single-rule POST / PATCH), never rewriting the ruleset, and refuses a hostname that is not one of this project's (wrangler.toml routes and `maintenance.hostname`). Each environment owns its rule, marked `maintenance (<wrangler name>-<env>, managed by bin/maintenance.ts)`, so toggling preview never replaces production's. A rule left by an older version under the shared marker `maintenance (managed by bin/maintenance.ts)` is adopted (renamed) by the environment whose hostname it targets; `status` says when that will happen. The plan is `bin/lib/maintenance-rule.ts`, tested in `test/scripts/maintenance-rule.test.ts`.
+
 `maintenance.mechanism` is `redirect` or `none`; `none` is required for `*.workers.dev`, which is not part of a zone. Cloudflare Snippets would give an in-place 503 at the zone level, but they need a **Pro zone**, and the `MAINTENANCE` var already covers the planned case better — a third mechanism for a rare event is where the complexity stops paying.
 
 The API token needs the zone permission **Dynamic URL Redirects Write**. A Workers-scoped token does not have it, and every call fails with `Authentication error`.
