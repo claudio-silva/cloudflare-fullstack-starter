@@ -1,4 +1,4 @@
-import { Kysely, sql, type InsertQueryBuilder, type RawBuilder } from "kysely";
+import { Kysely, sql, type CompiledQuery, type InsertQueryBuilder, type RawBuilder } from "kysely";
 import { D1Dialect } from "./d1-dialect";
 import type { Database, Timestamp } from "../types/database";
 import type { AppEnv } from "../types/env";
@@ -22,7 +22,33 @@ export function createDb(env: Pick<AppEnv, "DB">): Kysely<Database> {
 	if (!env.DB) {
 		throw new Error("Database binding (DB) is not available");
 	}
-	return new Kysely<Database>({ dialect: new D1Dialect({ database: env.DB }) });
+	const db = new Kysely<Database>({ dialect: new D1Dialect({ database: env.DB }) });
+	bindings.set(db, env.DB);
+	return db;
+}
+
+/** The D1 binding behind each Kysely `createDb` made: `runAtomically` needs it for `D1Database.batch`. */
+const bindings = new WeakMap<object, D1Database>();
+
+/**
+ * Runs `queries` as one unit: all of them take effect, or none does.
+ *
+ * D1 has no interactive transactions (`db.transaction()` throws), but
+ * `D1Database.batch()` runs its statements in a single implicit transaction and
+ * rolls the whole batch back when one fails. Build each statement with Kysely's
+ * `.compile()` and pass them here. On PostgreSQL and MySQL it is an ordinary
+ * transaction. Statements cannot read each other's results, so each must stand alone.
+ */
+export async function runAtomically(db: Kysely<Database>, queries: CompiledQuery[], kind: DatabaseKind = databaseKind): Promise<void> {
+	if (kind !== "sqlite") {
+		await db.transaction().execute(async (trx) => {
+			for (const query of queries) await trx.executeQuery(query);
+		});
+		return;
+	}
+	const d1 = bindings.get(db);
+	if (!d1) throw new Error("runAtomically needs a Kysely created by createDb()");
+	await d1.batch(queries.map((q) => d1.prepare(q.sql).bind(...(q.parameters as unknown[]))));
 }
 
 /**

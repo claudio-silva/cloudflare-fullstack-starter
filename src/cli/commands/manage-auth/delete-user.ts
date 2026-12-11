@@ -61,8 +61,10 @@ export function createDeleteUserCommand(): Command {
 						}
 					}
 
-					await db.deleteAllUsers();
-					printSuccess(`Successfully deleted all users (${users.length} users)`);
+					// One atomic call on the server, whatever the number of users.
+					const result = await db.deleteAllUsers();
+					const deleted = result.deletedCount ?? 0;
+					printSuccess(`Successfully deleted all users (${deleted} users)`);
 				} else if (email) {
 					const user = await db.getUser(email);
 					if (!user) {

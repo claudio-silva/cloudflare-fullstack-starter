@@ -5,7 +5,7 @@ import type { Database } from "../types/database";
 import type { AppBindings, AppContext } from "../types/context";
 import { createDb, databaseKind, dbBool, dbNow, toIso } from "../db";
 import { clearSessionMarkers, markSessionsDisabled } from "../lib/session-revocations";
-import { createPasswordUser, deleteUser, liveSessionsFor, revokeSession, revokeSessions, setPassword, statsFor, wouldRemoveLastAdmin } from "../lib/users";
+import { createPasswordUser, deleteUser, liveSessionsFor, revokeSession, revokeSessions, setPassword, statsFor, wipeAuthData, wouldRemoveLastAdmin } from "../lib/users";
 import { requestOrigin } from "../lib/login-log";
 import { listUserSessions } from "../lib/user-sessions";
 import { ROLES, hasRole, type Role } from "../../shared/roles";
@@ -425,13 +425,11 @@ cli.delete("/users/:email", async (c) => {
 	return c.json({ success: true, message: "User deleted successfully" });
 });
 
+// Development clean slate (see wipeAuthData): refused in production on the server, not only in the CLI.
 cli.delete("/users", async (c) => {
-	const db = createDb(c.env);
-	await db.deleteFrom("sessions").execute();
-	await db.deleteFrom("verifications").execute();
-	await db.deleteFrom("accounts").execute();
-	const deleted = await db.deleteFrom("users").execute();
-	return c.json({ success: true, message: "Deleted all users", deletedCount: deleted.length || 0 });
+	if (c.env.ENVIRONMENT === "production") return c.json({ error: "Deleting all users is not allowed in production" }, 403);
+	const deletedCount = await wipeAuthData(createDb(c.env));
+	return c.json({ success: true, message: "Deleted all users", deletedCount });
 });
 
 // Database administration (same API-key protection as user management).

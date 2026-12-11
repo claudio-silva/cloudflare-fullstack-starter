@@ -29,7 +29,7 @@ Differences the starter works around (and the helper it uses):
 |---|---|
 | **Column types.** MySQL cannot index unbounded `text`; MySQL has no `timestamptz` | `columnTypes(kind)` in `src/worker/db/migrations/columns.ts`: ids/emails/tokens `varchar(255)`, flags `boolean`, instants `timestamptz` (MySQL `datetime(3)`) |
 | **Timestamps/booleans on Better Auth tables.** The adapter sends `Date`/boolean on PostgreSQL and MySQL, so epoch-integer columns fail there | Real datetime/boolean columns; write with `dbNow()`/`dbBool()`, read with `toIso()`/`Boolean()`. If your code writes to the auth tables, use the helpers (or match your database's types yourself) |
-| **Transactions.** D1 does not support interactive transactions (`db.transaction()` throws); PostgreSQL and MySQL do | Starter code does not use them. Your code on PostgreSQL/MySQL may |
+| **Transactions.** D1 does not support interactive transactions (`db.transaction()` throws); PostgreSQL and MySQL do | One starter operation needs all-or-nothing, `deleteUser`, so `runAtomically()` (`src/worker/db/index.ts`) runs compiled queries as a `D1Database.batch` on D1 and as a transaction elsewhere; nothing else in the starter uses transactions. Your code on PostgreSQL/MySQL may |
 | **`RETURNING`.** Not available in MySQL | Starter code inserts, then selects |
 | **`LIKE` case sensitivity.** Insensitive on SQLite/MySQL, sensitive on PostgreSQL | `lower(col) like lower(?)` in the CLI user search |
 | **Idempotent insert.** `ON CONFLICT DO NOTHING` (SQLite/PostgreSQL) vs `INSERT IGNORE` (MySQL) | `ignoreConflict()` |

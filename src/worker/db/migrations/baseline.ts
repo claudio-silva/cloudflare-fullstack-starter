@@ -21,6 +21,7 @@ export function createBaseline(kind: DatabaseKind): Baseline {
 			"0006_login_event_kind",
 			"0007_user_stats_and_log_detail",
 			"0008_session_revocations",
+			"0009_deleted_account_sessions",
 		],
 		async up(db: Kysely<unknown>) {
 			await db.schema
@@ -118,6 +119,14 @@ export function createBaseline(kind: DatabaseKind): Baseline {
 				.addColumn("token", t.id, (c) => c.primaryKey())
 				.addColumn("user_id", t.id, (c) => c.notNull())
 				.addColumn("reason", "varchar(32)", (c) => c.notNull())
+				.addColumn("expires_at", t.timestamp, (c) => c.notNull())
+				.addColumn("created_at", t.timestamp, (c) => c.notNull())
+				.execute();
+
+			// Sessions that deleting a user ended; no foreign key, the user is gone. See 0009_deleted_account_sessions.
+			await db.schema
+				.createTable("deleted_account_sessions")
+				.addColumn("token", t.id, (c) => c.primaryKey())
 				.addColumn("expires_at", t.timestamp, (c) => c.notNull())
 				.addColumn("created_at", t.timestamp, (c) => c.notNull())
 				.execute();

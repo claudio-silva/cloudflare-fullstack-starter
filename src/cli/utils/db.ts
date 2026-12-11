@@ -85,6 +85,7 @@ export type CliDatabaseClient = {
 	createUser: (data: CreateUserPayload) => Promise<CreateUserResponse>;
 	updatePassword: (email: string, password: string) => Promise<BasicResponse>;
 	deleteUser: (email: string) => Promise<BasicResponse>;
+	/** Deletes every user in one atomic call; answers how many there were. */
 	deleteAllUsers: () => Promise<DeleteAllUsersResponse>;
 	activateUser: (email: string, activated: boolean) => Promise<BasicResponse>;
 	setEnabled: (email: string, enabled: boolean) => Promise<BasicResponse>;

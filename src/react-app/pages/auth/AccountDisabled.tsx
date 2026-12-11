@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Ban } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -7,10 +8,14 @@ import { Logo } from "@/components/Logo";
 import { AuthBackdrop } from "@/components/auth/AuthBackdrop";
 import { authClient } from "@/lib/auth/client";
 import { t } from "@/lib/i18n";
+import { ACCOUNT_ENDED_TYPE_DELETED, parseAccountEndedType } from "../../../shared/account-status";
 
-/** Public page for an account that was disabled. A navigation, not a dialog: the old page's state is dropped on purpose. */
+/** Public page for an account that was disabled (`?type=0`, also when absent) or removed (`?type=1`). A navigation, not a dialog: the old page's state is dropped on purpose. */
 export function AccountDisabled() {
 	const [leaving, setLeaving] = useState(false);
+	const [params] = useSearchParams();
+	const removed = parseAccountEndedType(params.get("type")) === ACCOUNT_ENDED_TYPE_DELETED;
+	const prefix = removed ? "accountRemoved" : "accountDisabled";
 
 	const backToSignIn = async () => {
 		setLeaving(true);
@@ -31,16 +36,16 @@ export function AccountDisabled() {
 					<div className="flex justify-center">
 						<Logo className="h-12 w-auto" />
 					</div>
-					<CardTitle className="text-center">{t("accountDisabled.title")}</CardTitle>
+					<CardTitle className="text-center">{t(`${prefix}.title`)}</CardTitle>
 				</CardHeader>
 				<CardContent className="space-y-4">
 					<Alert>
 						<Ban className="h-5 w-5 -translate-x-1 -translate-y-1" />
-						<AlertDescription>{t("accountDisabled.body")}</AlertDescription>
+						<AlertDescription>{t(`${prefix}.body`)}</AlertDescription>
 					</Alert>
 					<div className="flex justify-center">
 						<Button className="w-1/2" disabled={leaving} onClick={() => void backToSignIn()}>
-							{t("accountDisabled.back")}
+							{t(`${prefix}.back`)}
 						</Button>
 					</div>
 				</CardContent>

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ACCOUNT_DISABLED_PATH, expelToAccountDisabledPage, withAccountDisabledGuard } from "../src/react-app/lib/auth/account-disabled";
 import { isUnloadGuardSuspended, resumeUnloadGuards } from "../src/react-app/lib/auth/held-requests";
 import { createSessionEnded, getSessionEnded, withSessionEndedGuard } from "../src/react-app/lib/auth/session-ended";
-import { accountDisabledBody } from "../src/shared/account-status";
+import { accountDeletedBody, accountDisabledBody, accountEndedPath } from "../src/shared/account-status";
 
 /**
  * A 403 account_disabled under /api/ sends the tab to the public page
@@ -13,6 +13,7 @@ import { accountDisabledBody } from "../src/shared/account-status";
 
 const ORIGIN = "http://app.test";
 const disabled = () => Response.json(accountDisabledBody(), { status: 403 });
+const deleted = () => Response.json(accountDeletedBody(), { status: 403 });
 const never = (p: Promise<unknown>) => Promise.race([p.then(() => "settled"), new Promise((r) => setTimeout(() => r("pending"), 50))]);
 
 afterEach(() => {
@@ -27,6 +28,23 @@ describe("withAccountDisabledGuard", () => {
 		const f = withAccountDisabledGuard(async () => disabled(), onDisabled, ORIGIN);
 		expect(await never(f("/api/profile"))).toBe("pending");
 		expect(onDisabled).toHaveBeenCalledTimes(1);
+		expect(onDisabled).toHaveBeenCalledWith(0);
+	});
+
+	it("a 403 account_deleted calls onEnded with the removed type (1) and never settles the caller", async () => {
+		const onEnded = vi.fn();
+		const f = withAccountDisabledGuard(async () => deleted(), onEnded, ORIGIN);
+		expect(await never(f("/api/profile"))).toBe("pending");
+		expect(onEnded).toHaveBeenCalledTimes(1);
+		expect(onEnded).toHaveBeenCalledWith(1);
+	});
+
+	it("on /account-disabled a deleted answer is returned too (no loop)", async () => {
+		vi.stubGlobal("location", { pathname: ACCOUNT_DISABLED_PATH, replace: vi.fn() });
+		const onEnded = vi.fn();
+		const f = withAccountDisabledGuard(async () => deleted(), onEnded, ORIGIN);
+		expect((await f("/api/auth/sign-out", { method: "POST" })).status).toBe(403);
+		expect(onEnded).not.toHaveBeenCalled();
 	});
 
 	it("Better Auth's call (absolute same-origin URL) is covered too", async () => {
@@ -111,11 +129,20 @@ describe("expelToAccountDisabledPage", () => {
 		expelToAccountDisabledPage();
 		expelToAccountDisabledPage();
 		expect(replace).toHaveBeenCalledTimes(1);
-		expect(replace).toHaveBeenCalledWith(ACCOUNT_DISABLED_PATH);
+		expect(replace).toHaveBeenCalledWith(accountEndedPath(0));
+		expect(accountEndedPath(0)).toBe(`${ACCOUNT_DISABLED_PATH}?type=0`);
 		expect(isUnloadGuardSuspended()).toBe(true);
 		expect(getSessionEnded().isLeaving()).toBe(true);
 		listeners[0]({ persisted: true } as unknown as Event);
 		expect(isUnloadGuardSuspended()).toBe(false);
 		expect(getSessionEnded().isLeaving()).toBe(false);
+	});
+
+	it("a removed account is sent to ?type=1", () => {
+		const replace = vi.fn();
+		vi.stubGlobal("location", { pathname: "/profile", replace });
+		vi.stubGlobal("addEventListener", () => undefined);
+		expelToAccountDisabledPage(1);
+		expect(replace).toHaveBeenCalledWith(`${ACCOUNT_DISABLED_PATH}?type=1`);
 	});
 });

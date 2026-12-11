@@ -398,13 +398,23 @@ Every path that acts for a signed-in user answers a disabled account with HTTP *
 Disabling deletes the user's sessions, after which the server could not tell "disabled" from "expired". So each session's token is first copied to `session_revocations` (migration 0008, `src/worker/lib/session-revocations.ts`) until it would have expired. Markers are:
 
 - written when a user is disabled (admin area, `npm run auth enable-user -- -s off`);
-- cleared when the user is enabled again and when the user is deleted;
+- cleared when the user is enabled again, and dropped with the user on delete (after being copied to the delete markers, below);
 - pruned by the cron that removes expired sessions;
 - read only when a request has **no** session (a live session costs no extra read), and only honoured while the user is still disabled.
 
 Ending sessions by other means (sign out everywhere, a role downgrade, a password change) writes no markers: those are plain 401s.
 
 In the browser, `withAccountDisabledGuard` (`src/react-app/lib/auth/account-disabled.ts`) sends the tab to the public `/account-disabled` page when any same-origin `/api/` response is a 403 with that body. The request's promise never settles, so no caller shows an error on the way out, and the session-ended dialog is never shown to a disabled account. A tab that makes no request is expelled on its next request or when it regains focus (the focus refetch reads get-session); there is no polling for it.
+
+### Deleted accounts
+
+A deleted account's open tabs get the same treatment with their own code: HTTP **403** `{ error, code: "account_deleted", level: "info" }` (`accountDeletedBody()`), on the same paths as a disabled account. The tab leaves for `/account-disabled?type=1`, which says "Account removed" (`?type=0`, or no parameter, is "Account disabled"; `parseAccountEndedType`, `accountEndedPath`).
+
+The user row is gone, so there is nothing to join: `deleted_account_sessions` (migration 0009, no foreign key) holds the tokens. `deleteUser()` in `src/worker/lib/users.ts` writes them before it removes anything, copying the user's unexpired sessions and any unexpired disable markers (a disabled user has no sessions left, so a disabled-then-deleted account's idle tabs are still told *removed*). Like the disable markers they are pruned by the cron and by the next delete, and read only when a request has **no** session. `endedAccountKind()` answers for both kinds in one read; a token with both markers is "disabled" until the user row is gone, then "deleted".
+
+**`deleteUser` is one atomic batch**: the markers, the sign-in log row, the user's sessions, revocations, verifications, accounts and the user. If any statement fails, none takes effect, and the user keeps their sessions (a delete that stopped halfway used to leave the user with no sessions and a half-removed account). D1 has no interactive transactions, so the batch is built from compiled queries and run by `runAtomically()` in `src/worker/db/index.ts` (`D1Database.batch` on D1, an ordinary transaction on PostgreSQL and MySQL). Use it for any code that must not stop halfway: build each statement with `.compile()`; the statements cannot read each other's results.
+
+`deleteUser()` is the path for real deletions (admin area, CLI single user, self-delete). The development bulk wipe behind `DELETE /api/cli/users` (`auth delete-user --all`) is deliberately separate: `wipeAuthData()` is one atomic batch of plain DELETEs that empties the auth tables (sessions, session revocations, delete markers, verifications, accounts, users, the sign-in log and the per-user totals), a clean slate before a new round of tests. It writes no markers and no `user-deleted` rows, and the route answers 403 in production (`ENVIRONMENT`), as the CLI does. It answers `{ deletedCount }`.
 
 **Sign-in.** The password is checked first (`src/worker/lib/sign-in-guard.ts`). Better Auth's session hook (`databaseHooks.session.create.before`) refuses a disabled user, and Better Auth then answers 401 `FAILED_TO_CREATE_SESSION`, which only happens after the credentials were accepted. The hook also sets `sessionRefusedForDisabled` on that request's context, and the guard acts only when it is set (per request, never module state; no email lookup). The refusal becomes 403 `account_disabled`, without a session or a cookie. A wrong password gets the ordinary invalid-credentials answer whether or not the account is disabled, so a disabled account is never revealed to someone who does not know its password.
 
@@ -488,7 +498,7 @@ Known limits:
 
 A deployment people can try without an invitation needs a published password, and a published password on a writable app is an invitation to abuse. The `DEMO_MODE` secret closes it (`src/worker/middleware/demo.ts`):
 
-- **Read-only.** Every write under `/api/` is refused with a 403 (`code: "demo_read_only"`, level `info`) — including Better Auth's: changing the password or email, deleting the account, signing up, requesting resets. Only signing in and out, client error reports and the CLI (behind `CLI_API_KEY`) get through. The data never changes, so it never needs resetting, and a new write route is covered without anyone remembering to.
+- **Read-only.** Every write under `/api/` is refused with a 403 (`code: "demo_read_only"`, level `info`; the toast shows the message alone, with no status or code line even in development) — including Better Auth's: changing the password or email, deleting the account, signing up, requesting resets. Only signing in and out, client error reports and the CLI (behind `CLI_API_KEY`) get through. The data never changes, so it never needs resetting, and a new write route is covered without anyone remembering to.
 - **No email.** The writes that send mail are refused first; the email adapter is a no-op as well, in case a path is ever missed. An app that mails strangers on request is a spam relay.
 - **Sign-in rate limit** per IP (`AUTH_RATE_LIMITER`). On `*.workers.dev` it has to be in the Worker: there is no zone, so no WAF or dashboard rule applies. It is not specific to demos, and stays on in every deployment that declares the binding.
 - **Visitors' addresses stay private.** Visitors share the demo accounts, so their sessions and sign-in log fill with strangers' IPs. The admin area shows them with the last part hidden (`203.0.113.x`, `demoIp()`), and Better Auth's `GET /api/auth/list-sessions`, which the UI does not use, answers 403 (`demo_hidden`). Only the display changes: the log keeps the full addresses for whoever reads the database (`npm run db -- logins`), so a demo account can be a superadmin and show the whole admin area.

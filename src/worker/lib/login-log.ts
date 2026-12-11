@@ -1,5 +1,5 @@
 import type { AppContext } from "../types/context";
-import type { Kysely } from "kysely";
+import type { CompiledQuery, Kysely } from "kysely";
 import type { Database } from "../types/database";
 import { createDb, databaseKind, dbBool, dbNow, ignoreConflict } from "../db";
 
@@ -97,7 +97,8 @@ type EventRow = {
 	durationSeconds?: number | null;
 };
 
-function insertEvents(db: Db, rows: EventRow[]) {
+/** The insert for `rows`, not yet run: `insertEvents` runs it, `recordUserDeleted` also compiles it into a batch. */
+function eventsInsert(db: Db, rows: EventRow[]) {
 	return db
 		.insertInto("login_events")
 		.values(
@@ -116,9 +117,10 @@ function insertEvents(db: Db, rows: EventRow[]) {
 				actor_id: r.actorId ?? null,
 				duration_seconds: r.durationSeconds ?? null,
 			})),
-		)
-		.execute();
+		);
 }
+
+const insertEvents = (db: Db, rows: EventRow[]) => eventsInsert(db, rows).execute();
 
 async function emailsOf(db: Db, ids: string[]): Promise<Map<string, string>> {
 	if (ids.length === 0) return new Map();
@@ -220,17 +222,16 @@ export async function recordSessionEnds(db: Db, sessions: SessionRow[], event: "
 }
 
 /**
- * An account was deleted. The row keeps the id and email of the account, which
- * no longer exists, `actor_id` for who deleted it (the user themselves from
- * their profile, an admin, or null for the CLI), and the origin of that request.
- * The user's `user_stats` row stays, like the rest of their history.
+ * The log row for an account's deletion, as a compiled insert for `deleteUser`'s one atomic
+ * batch (lib/users.ts): the record cannot exist without the delete, nor the delete without it.
+ * The row keeps the id and email of the account, which no longer exists, `actor_id` for who
+ * deleted it (the user themselves from their profile, an admin, or null for the CLI), and the
+ * origin of that request. The user's `user_stats` row stays, like the rest of their history.
  */
-export async function recordUserDeleted(db: Db, user: { id: string; email: string }, actorId: string | null, origin?: RequestOrigin): Promise<void> {
-	await safely("the user deletion", async () => {
-		await insertEvents(db, [
-			{ userId: user.id, email: user.email, success: true, event: "user-deleted", origin: origin ?? { ip: null, userAgent: null, country: null }, actorId },
-		]);
-	});
+export function userDeletedQuery(db: Db, user: { id: string; email: string }, actorId: string | null, origin?: RequestOrigin): CompiledQuery {
+	return eventsInsert(db, [
+		{ userId: user.id, email: user.email, success: true, event: "user-deleted", origin: origin ?? { ip: null, userAgent: null, country: null }, actorId },
+	]).compile();
 }
 
 /**
