@@ -88,6 +88,11 @@ function createEnvCustomizer(tomlPath: string, env: "preview" | "production") {
 	};
 }
 
+// Local request tracing is off unless asked for: the Cloudflare plugin records every request in
+// `.wrangler/state/v3/observability` with no size limit, and a dev server left running can fill the disk.
+// For one debugging session: `X_LOCAL_OBSERVABILITY=true npm run dev`, then stop the server and delete that folder.
+process.env.X_LOCAL_OBSERVABILITY ??= "false";
+
 export default defineConfig(({ mode }) => {
 	const buildInfo = resolveBuildInfo(import.meta.dirname, mode);
 	const tomlPath = path.resolve(import.meta.dirname, "wrangler.toml");

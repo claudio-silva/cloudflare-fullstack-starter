@@ -105,7 +105,9 @@ async function main(): Promise<void> {
 	const children: ChildProcess[] = [];
 	const start = (command: string, commandArgs: string[]) => {
 		console.log(`  $ ${command} ${commandArgs.join(" ")}`);
-		const child = spawn(command, commandArgs, { stdio: "inherit", env: process.env });
+		// Request tracing is off unless asked for, as in vite.config.ts: its log grows without limit.
+		const env = { X_LOCAL_OBSERVABILITY: "false", ...process.env };
+		const child = spawn(command, commandArgs, { stdio: "inherit", env });
 		child.on("exit", (code) => {
 			// One server down means a half-working pair; stop the other too, so
 			// the terminal does not look fine while nothing works.

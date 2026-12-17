@@ -157,6 +157,7 @@ const users = await db.selectFrom("users").selectAll().execute();
 ```bash
 # Development
 npm run dev                         # Start dev server (logs appear in terminal)
+X_LOCAL_OBSERVABILITY=true npm run dev   # Same, recording request traces; off by default because they grow without limit: afterwards stop the server and delete .wrangler/state/v3/observability
 npm run dev:tailnet                 # Same, over HTTPS for a phone via Tailscale, prints a QR code (docs/PHONE_TESTING.md)
 npm run icons                       # Every app icon (favicon, PWA, stores) from branding/icon.png (docs/ICONS.md)
 npm test                            # Vitest worker integration tests
