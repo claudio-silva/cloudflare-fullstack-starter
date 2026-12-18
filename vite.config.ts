@@ -6,6 +6,7 @@ import fs from "node:fs";
 import { parse as parseToml } from "smol-toml";
 import { resolveBuildInfo } from "./bin/lib/build-info.ts";
 import { trimLocalTraces } from "./bin/lib/trace-retention.ts";
+import { idleShutdown } from "./bin/lib/idle-shutdown.ts";
 
 type AnyRecord = Record<string, unknown>;
 
@@ -105,6 +106,7 @@ export default defineConfig(({ mode, command }) => {
 	return {
 		plugins: [
 			react(),
+			idleShutdown(), // stops a dev server left unused (DEV_IDLE_SHUTDOWN_HOURS, default 2)
 			cloudflare({
 				remoteBindings: false,
 				...(configCustomizer ? { config: configCustomizer } : {}),

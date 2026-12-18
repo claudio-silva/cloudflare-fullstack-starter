@@ -373,7 +373,7 @@ describe("setup:website, with its defaults", () => {
 		});
 		const scripts = (JSON.parse(read(root, "package.json")) as { scripts: Record<string, string> }).scripts;
 		expect(scripts["dev:all"]).toBe("tsx bin/dev-all.ts");
-		expect(scripts.dev).toBe("vite");
+		expect(scripts.dev).toBe("node bin/vite-dev.mjs");
 		expect(scripts["deploy:preview"]).toBe("tsx bin/deploy-pipeline.ts --env preview");
 		expect(scripts["deploy:website:production"]).toBe("tsx bin/deploy-production.ts --website-only");
 		expect(JSON.parse(read(root, "paseo.json")).scripts.website.command).toBe("bin/worktree-website");
@@ -564,6 +564,6 @@ describe("the starter itself", () => {
 		const scripts = (JSON.parse(readFileSync(join(REPO, "package.json"), "utf-8")) as { scripts: Record<string, string> }).scripts;
 		expect(scripts["deploy:preview"]).not.toMatch(/website/);
 		expect(scripts["deploy:production"]).not.toMatch(/website/);
-		expect(scripts.dev).toBe("vite");
+		expect(scripts.dev).toBe("node bin/vite-dev.mjs");
 	});
 });
