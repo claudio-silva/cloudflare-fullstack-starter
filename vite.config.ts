@@ -5,6 +5,7 @@ import path from "path";
 import fs from "node:fs";
 import { parse as parseToml } from "smol-toml";
 import { resolveBuildInfo } from "./bin/lib/build-info.ts";
+import { trimLocalTraces } from "./bin/lib/trace-retention.ts";
 
 type AnyRecord = Record<string, unknown>;
 
@@ -93,7 +94,9 @@ function createEnvCustomizer(tomlPath: string, env: "preview" | "production") {
 // For one debugging session: `X_LOCAL_OBSERVABILITY=true npm run dev`, then stop the server and delete that folder.
 process.env.X_LOCAL_OBSERVABILITY ??= "false";
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
+	// Deletes request traces older than LOCAL_TRACE_RETENTION_HOURS (default 24) as the dev server starts.
+	if (command === "serve") trimLocalTraces(import.meta.dirname);
 	const buildInfo = resolveBuildInfo(import.meta.dirname, mode);
 	const tomlPath = path.resolve(import.meta.dirname, "wrangler.toml");
 	const configCustomizer =

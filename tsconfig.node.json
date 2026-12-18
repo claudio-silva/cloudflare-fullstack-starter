@@ -20,5 +20,5 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["vite.config.ts", "bin/lib/build-info.ts"]
+  "include": ["vite.config.ts", "bin/lib/build-info.ts", "bin/lib/trace-retention.ts"]
 }
