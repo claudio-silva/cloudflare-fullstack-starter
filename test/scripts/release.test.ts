@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readVersion, resolveBuildInfo, versionField } from "../../bin/lib/build-info";
 import { githubRepo, summarizeChecks, type CheckRun } from "../../bin/lib/ci-checks";
+import { upgradingEntry } from "../../bin/lib/github-release";
 import { checkReleaseTag, parseLsRemoteTag } from "../../bin/lib/release-tag";
 import { nextVersion, upgradingHeadVersion } from "../../bin/lib/release-version";
 
@@ -63,6 +64,20 @@ describe("upgradingHeadVersion", () => {
 		const md = readFileSync(join(process.cwd(), "UPGRADING.md"), "utf-8");
 		const ownPkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf-8"));
 		expect(upgradingHeadVersion(md)).toBe(readVersion(ownPkg, "starter.version"));
+	});
+});
+
+describe("upgradingEntry", () => {
+	const md = "# Log\n\n## 1.10.0 — today\n\nNew.\n\n### Required actions\n\n- Do it.\n\n---\n\n## 1.1.0 — before\n\nOld.\n";
+
+	it("is the version's entry, subsections included, without its heading and rule", () => {
+		expect(upgradingEntry(md, "v1.10.0")).toBe("New.\n\n### Required actions\n\n- Do it.");
+		expect(upgradingEntry(md, "1.1.0")).toBe("Old.");
+	});
+
+	it("is null for a version with no entry", () => {
+		expect(upgradingEntry(md, "v1.1")).toBeNull();
+		expect(upgradingEntry(md, "v2.0.0")).toBeNull();
 	});
 });
 

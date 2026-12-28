@@ -23,6 +23,8 @@
  * commit itself is waited for too, before the branch is promoted, so that a
  * deployment branch protected by required checks accepts it.
  *
+ * On GitHub, the version then gets a release page (bin/lib/github-release.ts).
+ *
  * `--local` forces the manual path in any mode, for when you want to watch a
  * release happen rather than read about it afterwards.
  *
@@ -44,6 +46,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { cloudflareCredentials, loadDeployConfig, parseEnvFile } from "./lib/deploy-config";
 import { readVersion, versionField } from "./lib/build-info";
+import { publishGithubRelease } from "./lib/github-release";
 import { waitForChecks } from "./lib/ci-checks";
 import { nextVersion as computeNextVersion, upgradingHeadVersion, type BumpKind } from "./lib/release-version";
 import { resolveWorkerName } from "./lib/worker";
@@ -333,7 +336,11 @@ async function main(): Promise<void> {
 		run("git", ["push", "origin", "main"]);
 	}
 
-	if (releaseOnly) return console.log(`Done: ${version} (release-only; nothing deployed)`);
+	const publish = () => publishGithubRelease(version, releasingTheStarter || appVersionFrom === "starter");
+	if (releaseOnly) {
+		publish();
+		return console.log(`Done: ${version} (release-only; nothing deployed)`);
+	}
 
 	if (mode !== "manual") {
 		// Promote by fast-forward: the deployment branch only ever holds commits
@@ -372,6 +379,7 @@ async function main(): Promise<void> {
 		}
 		await waitForRelease(version);
 	}
+	publish();
 
 	if (args.includes("--with-website")) await deployWebsite("production", { yes, dryRun });
 

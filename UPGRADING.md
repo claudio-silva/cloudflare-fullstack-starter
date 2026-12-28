@@ -699,5 +699,5 @@ Everything from `5d89c05` (2026-07-03) onward is covered by the 2.0.0 entry. For
 
 1. Add an entry at the top of this log **if anything can break an existing install** (config keys, env vars, bindings, schema, scripts, runtime versions, file moves, behavior changes). List *Breaking changes* and ordered *Required actions*; split large releases into stages.
 2. Release with the starter's own tooling: `npm run deploy:production -- --minor` (or `--patch` / `--major`; semver: major = breaking, minor = backwards-compatible features, patch = fixes). With `APP_VERSION_FROM=starter` in `.env.production` it bumps `starter.version` (never `version`, which stays `0.0.1`), waits for CI, tags `vX.Y.Z` (the upgrade procedure diffs between tags), promotes `release`, and waits for the demo to serve the new version. See `docs/DEPLOYMENT.md`, *The starter's own releases*.
-3. Publish a GitHub release for the tag, with this log's entry as its notes.
+3. Check the GitHub release: `deploy:production` publishes one for the tag, with this log's entry as its notes.
 4. If a release is too large to apply in one go, say so and define the stages.
