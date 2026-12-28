@@ -30,7 +30,7 @@ test("a deleted account's open tab is sent to the removed page on its next reque
 	// evaluate is waiting on (the request's promise never settles, by design).
 	await (async () => {
 		await page.getByLabel("Name").fill("Still here?", { timeout: 3_000 });
-		await page.getByRole("button", { name: "Save changes" }).evaluate((button) => void setTimeout(() => (button as HTMLButtonElement).click(), 50));
+		await page.getByRole("button", { name: "Save changes" }).evaluate((button) => void setTimeout(() => (button as HTMLButtonElement).click(), 50), undefined, { timeout: 3_000 });
 	})().catch(() => undefined);
 
 	await expect(page).toHaveURL(/\/account-disabled\?type=1$/);

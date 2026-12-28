@@ -47,6 +47,47 @@ npm run test:e2e       # from 2.0.0 on, optional
 
 ---
 
+## 3.13.0 — 2026-12-28
+
+A new project can be put online with no domain and no `CLI_API_KEY`, and a dev server left running no longer fills the disk or the memory. Dependencies with known vulnerabilities are updated.
+
+### Security: update these dependencies
+
+`npm audit` reports nothing after this release. A project that takes nothing else from it should still raise these:
+
+| Package | From | Fixes |
+|---|---|---|
+| `vite` | 8.4.6 | Remote code execution through a dev server exposed to the network (critical; fixed in 8.3.7). `npm run dev:tailnet` exposes it to your tailnet |
+| `hono` | 4.13.28 | Middleware skipped for some routes and paths, form validation skipped for some multipart requests, and others (fixed in 4.13.16 and 4.13.26) |
+| `better-auth` | 1.7.32 | Phone numbers claimed before they are verified (fixed in 1.7.16). The starter does not use that plugin; a project may |
+| `mysql2` | 3.27.0 | SQL injection under `NO_BACKSLASH_ESCAPES` (fixed in 3.25.0). Tests only in the starter; a runtime dependency in a project on MySQL |
+| `eslint`, `typescript-eslint`, `wrangler`, `@cloudflare/vite-plugin`, `@cloudflare/vitest-plugin` | 10.17.0, 8.77.0, 4.176.1, 1.72.4, 1.13.2 | They bring the fixed `cross-spawn` (critical, Windows), `ws`, `minimatch` and `semver` |
+
+### Behaviour changes
+
+No API or schema change, and no migration. These defaults are different:
+
+- **Local request tracing is off.** `X_LOCAL_OBSERVABILITY=true npm run dev` turns it on. Traces older than `LOCAL_TRACE_RETENTION_HOURS` (24) are deleted when the dev server starts; `0` keeps them.
+- **The dev server has a 512 MB heap ceiling** (`DEV_HEAP_MB`, `0` for Node's default) **and stops after 2 hours without a request** (`DEV_IDLE_SHUTDOWN_HOURS`, `0` for never). A project whose dev server needs more memory raises the first.
+- **`.env` files have one reader** (`src/cli/utils/env-file.ts`), where three disagreed. When a key is repeated the **last** line wins: the CLI used to take the first, so a `CLI_API_KEY` appended below the template's empty line was ignored. An unquoted ` #` starts a comment in every script: a secret that contains one needs quotes.
+- **`sync-secrets --to-file` no longer records the secrets as sent**, since the deploy that uploads them may still fail. The deploy after a first one sends them once more.
+
+### What it adds
+
+1. **Deploying with no domain.** The first `deploy:preview` or `deploy:production` from a machine fills in what `.env.<env>` lacks (secrets, the D1 database, the `workers.dev` URL) and stops before deploying if it cannot (`bin/lib/prepare-env.ts`, shared with `setup:ci`). `npm run init` takes `none` as a domain. See `docs/DEPLOYMENT.md`, *Without a domain*.
+2. **Deploying with no `CLI_API_KEY`.** When the Worker accepts none, the deploy creates a `DEPLOY_KEY` for that run (`bin/lib/deploy-key.ts`), which opens only the migration endpoints, the backup reads and the failure report (`src/worker/lib/cli-key.ts`). Before, a Worker that existed without the key could not be deployed to again. The CLI's errors now tell a missing key from a different one.
+3. **CI runs the E2E specs that act as an operator**, skipped until now for want of a `CLI_API_KEY`. `e2e/account-ended.spec.ts` no longer hangs when the page moves on before its click.
+
+### Required actions
+
+- **Take** the starter-owned files (`bin/`, `src/cli/`, `docs/`, `.github/workflows/ci.yml`), re-applying local edits. New: `bin/vite-dev.mjs`, `bin/lib/{deploy-key,prepare-env,idle-shutdown,trace-retention}.ts`, `src/cli/utils/env-file.ts`, `src/worker/lib/cli-key.ts`, and the tests `test/cli-key.test.ts` and `test/scripts/{env-file,prepare-env}.test.ts`.
+- **Merge** `src/worker/routes/cli.ts` (the key check moved to `src/worker/lib/cli-key.ts`), `src/worker/types/env.ts` (`DEPLOY_KEY`), `vite.config.ts`, `tsconfig.node.json`, `env/*.template`, `e2e/account-ended.spec.ts`, `AGENTS.md` and `README.md`.
+- **`package.json`:** the versions above, and the `dev` script, which now runs `bin/vite-dev.mjs`. Then `npm install` and `npm audit`.
+- **Check your `.env.*` files** for repeated keys and for unquoted values containing ` #`.
+- **Nothing to do for the keys:** a project with a working `CLI_API_KEY` deploys as before. One without it deploys this release in a short maintenance window, once, because the running version does not know `DEPLOY_KEY`.
+
+---
+
 ## 3.12.0 — 2026-11-11
 
 A deleted account's open tabs are told so, like a disabled account's, and deleting a user can no longer stop halfway. The demo's "changes are not saved" toast loses its technical line.
