@@ -62,7 +62,7 @@ A test (`test/support/cross-db-suite.ts`) proves baseline and incremental give t
 4. `npm test` (the drift test fails if baseline and incrementals disagree).
 
 ### Where migrations run
-Inside the Worker, through `POST /api/cli/migrate` (protected by `CLI_API_KEY`; same mechanism as the user CLI):
+Inside the Worker, through `POST /api/cli/migrate` (run from the terminal it needs `CLI_API_KEY`, like the user CLI; a deploy uses a key of its own):
 
 ```bash
 npm run db:migrate                    # local (dev server must be running) 

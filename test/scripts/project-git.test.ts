@@ -67,7 +67,7 @@ function clonedProject(): string {
 	// `bin/` included: init edits the project its own file lives in, which in a
 	// real clone is this one. (Running the starter's own copy from elsewhere is
 	// refused, and that is the point.)
-	for (const path of ["package.json", "wrangler.toml", "src/config.ts", "env", ".env.example", "bin", "deploy.config.ts"]) {
+	for (const path of ["package.json", "wrangler.toml", "src/config.ts", "src/cli/utils", "env", ".env.example", "bin", "deploy.config.ts"]) {
 		cpSync(join(REPO, path), join(root, path), { recursive: true });
 	}
 	// Shared rather than installed: the scripts are what is being tested.

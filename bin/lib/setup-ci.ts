@@ -4,6 +4,7 @@
  * values to fill in, how the release branch is protected.
  */
 import { randomBytes } from "node:crypto";
+import { parseEnv } from "../../src/cli/utils/env-file";
 import type { CheckRun } from "./ci-checks";
 
 export type SetupEnv = "preview" | "production";
@@ -59,13 +60,14 @@ export function fillEnv(content: string, values: Record<string, string>, { overw
 	const lines = content.split("\n");
 	const changed: string[] = [];
 	for (const [key, value] of Object.entries(values)) {
-		const i = lines.findIndex((l) => l.trim().startsWith(`${key}=`));
+		// The last one, when a key is repeated: it is the one that counts (src/cli/utils/env-file.ts).
+		const i = lines.findLastIndex((l) => new RegExp(`^\\s*(export\\s+)?${key}\\s*=`).test(l));
 		if (i === -1) {
 			if (lines.length && lines[lines.length - 1] === "") lines.splice(lines.length - 1, 0, `${key}=${value}`);
 			else lines.push(`${key}=${value}`);
 			changed.push(key);
 		} else {
-			const current = lines[i].trim().slice(key.length + 1).replace(/^["']|["']$/g, "");
+			const current = parseEnv(lines[i])[key];
 			if (overwrite ? current === value : !isPlaceholder(current)) continue;
 			lines[i] = `${key}=${value}`;
 			changed.push(key);

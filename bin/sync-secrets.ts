@@ -19,13 +19,15 @@
  * `wrangler deploy --secrets-file`: the first deploy of a Worker uploads them
  * with its first version, so no version ever runs without them (secrets put
  * afterwards make a second version, and requests reach the first one for a
- * while). It records the hash, as the deploy is what syncs them.
+ * while). The hash is not recorded: that deploy may still fail, and the next
+ * one would then believe the secrets had arrived.
  */
 
 import { spawnSync } from "child_process";
 import { createHash } from "crypto";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "fs";
 import { join } from "path";
+import { parseEnvFile } from "./lib/deploy-config";
 
 const HASH_DIR = ".wrangler/secrets";
 const NON_SECRET_KEYS = new Set([
@@ -74,32 +76,13 @@ function storeHash(env: string, hash: string): void {
 	writeFileSync(hashFile, hash);
 }
 
-function parseEnvFile(filePath: string): Record<string, string> {
-	const content = readFileSync(filePath, "utf-8");
-	const secrets: Record<string, string> = {};
-
-	for (const line of content.split("\n")) {
-		const trimmed = line.trim();
-		// Skip empty lines and comments
-		if (!trimmed || trimmed.startsWith("#")) continue;
-
-		const match = trimmed.match(/^([A-Z_][A-Z0-9_]*)=(.*)$/);
-		if (match) {
-			const [, key, rawValue] = match;
-			// Remove surrounding quotes if present
-			let value = rawValue;
-			if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-				value = value.slice(1, -1);
-			}
-			// Only sync non-empty values that look like secrets (not config).
-			// Skip VITE_ prefixed vars (client-side only) and config vars kept in wrangler.toml.
-			if (value && !key.startsWith("VITE_") && !NON_SECRET_KEYS.has(key) && !NON_SECRET_PREFIXES.some((p) => key.startsWith(p))) {
-				secrets[key] = value;
-			}
-		}
-	}
-
-	return secrets;
+/** What goes to the Worker: non-empty values that are neither client-side (VITE_) nor settings of the tooling. */
+function readSecrets(filePath: string): Record<string, string> {
+	return Object.fromEntries(
+		Object.entries(parseEnvFile(filePath)).filter(
+			([key, value]) => value && !key.startsWith("VITE_") && !NON_SECRET_KEYS.has(key) && !NON_SECRET_PREFIXES.some((p) => key.startsWith(p)),
+		),
+	);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -152,7 +135,7 @@ async function main() {
 
 	console.log(`Syncing secrets from ${envFile} to Cloudflare...`);
 
-	const secrets = parseEnvFile(envFile);
+	const secrets = readSecrets(envFile);
 	const secretKeys = Object.keys(secrets);
 
 	if (!secrets.BETTER_AUTH_SECRET) {
@@ -170,7 +153,6 @@ async function main() {
 
 	if (toFile) {
 		writeFileSync(toFile, JSON.stringify(secrets), { mode: 0o600 });
-		storeHash(env, currentHash);
 		console.log(`✓ Secrets written to ${toFile}, for the deploy to upload`);
 		return;
 	}

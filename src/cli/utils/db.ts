@@ -1,4 +1,4 @@
-import { readFileSync, existsSync } from "node:fs";
+import { parseEnvFile } from "./env-file";
 import type { MigrationCompatibility, JournalEntry, SchemaSnapshot } from "../../shared/migration-types";
 import type { Role } from "../../shared/roles";
 import type { UserSession } from "../../shared/sessions";
@@ -139,41 +139,16 @@ export type LoginEvent = {
 };
 export type LoginEventsResponse = { events: LoginEvent[]; totals: { attempts: number; distinctUsers: number } };
 
+/** Load `.env.<environment>` into process.env. A value already in the shell wins, unless it is empty. */
 function loadEnvFile(environment: Environment) {
-	const fileName = `.env.${environment}`;
-	const filePath = resolve(fileURLToPath(new URL("../../../", import.meta.url).href), fileName); // the app directory, not the working directory
-	if (!existsSync(filePath)) {
-		return;
-	}
-
-	const envFile = readFileSync(filePath, "utf-8");
-	for (const rawLine of envFile.split(/\r?\n/)) {
-		const line = rawLine.trim();
-		if (!line || line.startsWith("#")) continue;
-
-		const equalsIndex = line.indexOf("=");
-		if (equalsIndex === -1) continue;
-
-		const key = line.slice(0, equalsIndex).trim();
-		let value = line.slice(equalsIndex + 1).trim();
-		if (!key) continue;
-
-		if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
-			value = value.slice(1, -1).replace(/\\"/g, '"');
-		} else if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
-			value = value.slice(1, -1).replace(/\\'/g, "'");
-		} else {
-			const commentStart = value.indexOf(" #");
-			if (commentStart !== -1) {
-				value = value.slice(0, commentStart).trim();
-			}
-		}
-
-		if (process.env[key] === undefined) {
-			process.env[key] = value;
-		}
+	const filePath = resolve(fileURLToPath(new URL("../../../", import.meta.url).href), `.env.${environment}`); // the app directory, not the working directory
+	for (const [key, value] of Object.entries(parseEnvFile(filePath))) {
+		if (!process.env[key]) process.env[key] = value;
 	}
 }
+
+/** The CLI API cannot be used for want of a key: none here, none on the Worker, or two that differ. */
+export class CliKeyError extends Error {}
 
 /**
  * Base URL of the deployed Worker for an environment.
@@ -198,11 +173,10 @@ export function getApiBaseUrl(environment: Environment): string {
 }
 
 function getAuthHeaders(environment: Environment): Record<string, string> {
-	const apiKey = process.env.CLI_API_KEY;
+	// DEPLOY_KEY exists only while a deploy runs (bin/lib/deploy-key.ts).
+	const apiKey = process.env.DEPLOY_KEY || process.env.CLI_API_KEY;
 	if (!apiKey) {
-		throw new Error(
-			`CLI operations in ${environment} require CLI_API_KEY to be set in .env.${environment}.`,
-		);
+		throw new CliKeyError(`CLI operations in ${environment} require CLI_API_KEY to be set in .env.${environment}.`);
 	}
 	return { "x-api-key": apiKey };
 }
@@ -221,6 +195,11 @@ async function makeApiRequest<T>(method: string, path: string, body: unknown, en
 		body: body ? JSON.stringify(body) : undefined,
 	});
 	const data = (await res.json().catch(() => ({}))) as { error?: string };
+	if (res.status === 401 || (res.status === 500 && data.error === "CLI API is not configured on the server")) {
+		const what = res.status === 401 ? `The CLI_API_KEY of .env.${environment} is not the one the server has` : "The server has no CLI_API_KEY";
+		const fix = environment === "local" ? "Set it in .env.local and restart the dev server." : `Send it with: npm run sync-env -- ${environment} --force`;
+		throw new CliKeyError(`${what}. ${fix}`);
+	}
 	if (!res.ok) {
 		throw new Error(data.error || `HTTP ${res.status}: ${res.statusText}`);
 	}

@@ -408,7 +408,7 @@ program.addCommand(
 		.addHelpText(
 			"after",
 			`
-Migrations run inside the Worker (POST /api/cli/migrate, protected by CLI_API_KEY), so the Worker
+Migrations run inside the Worker (POST /api/cli/migrate; this command needs CLI_API_KEY), so the Worker
 must already be deployed with the code that contains them: deploy first, then migrate.
 Deploy commands run this for you. Nothing pending → no backup, no write. Local dev also
 migrates automatically on the first API request.

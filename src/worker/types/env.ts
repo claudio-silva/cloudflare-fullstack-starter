@@ -24,8 +24,11 @@ export type AppEnv = {
 	// Days of sign-in history kept by the cron in src/worker/scheduled.ts (default 90).
 	AUTH_LOG_RETENTION_DAYS?: string;
 	// Shared secret used by management CLI (`npm run auth …`) to authenticate
-	// against `/api/cli/*`. Must be set in every environment.
+	// against `/api/cli/*`. Only needed to use that CLI; a deploy does not need it.
 	CLI_API_KEY?: string;
+	// Set by a deploy for itself, when it has no CLI_API_KEY the Worker accepts
+	// (bin/lib/deploy-key.ts). Opens the migration endpoints only.
+	DEPLOY_KEY?: string;
 	// Optional Workers Rate Limiting binding for POST /api/client-errors
 	// (src/worker/routes/client-errors.ts). Without it a per-isolate budget applies.
 	CLIENT_ERRORS_RATE_LIMITER?: RateLimit;

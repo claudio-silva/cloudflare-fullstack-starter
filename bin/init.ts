@@ -56,8 +56,8 @@ Usage: bin/init [options]
 Options:
   --name <slug>            Project name (used for package.json and D1 database)
   --app-name <name>        App display name (UI, emails, titles)
-  --app-domain <url>       Production app URL (e.g., https://app.myapp.com)
-  --preview-domain <url>   Preview app URL (e.g., https://preview.myapp.com)
+  --app-domain <url>       Production app URL (e.g., https://app.myapp.com), or "none"
+  --preview-domain <url>   Preview app URL (e.g., https://preview.myapp.com), or "none"
   --email-from <address>   Sender email address (defaults to noreply@<app-domain root>)
   --website                Also add the product website (apex domain, app on app.<domain>;
                            with no domain, each on its workers.dev address)
@@ -111,7 +111,16 @@ function deriveEmailDomain(appDomain: string): string {
 	return hostname;
 }
 
+const NO_DOMAIN = "none";
+
+/** "none" keeps the template's example.com URL, which the first deploy replaces with the workers.dev one. */
+function urlOrPlaceholder(answer: string, placeholder: string): string {
+	return answer.trim().toLowerCase() === NO_DOMAIN ? placeholder : answer;
+}
+
 function deriveSenderEmail(appDomain: string): string {
+	// Nobody can send from Cloudflare's own workers.dev.
+	if (/\.workers\.dev$/i.test(getHostname(appDomain))) return "noreply@example.com";
 	const domain = deriveEmailDomain(appDomain);
 	return domain ? `noreply@${domain}` : "noreply@example.com";
 }
@@ -274,8 +283,11 @@ async function main() {
 	// Get values from args or prompt
 	const projectName = cliArgs.projectName || (await prompt("Project name (slug, used for package and DB)", currentName));
 	const appName = cliArgs.appName || (await prompt("App display name (UI titles, emails)", currentAppName));
-	const appDomain = cliArgs.appDomain || (await prompt("Production app base URL", "https://app.example.com"));
-	const previewDomain = cliArgs.previewDomain || (await prompt("Preview app base URL", "https://preview.example.com"));
+	if (isInteractive && !(cliArgs.appDomain && cliArgs.previewDomain)) {
+		console.log(`\nNo domain yet? Answer "${NO_DOMAIN}": the first deploy uses a free workers.dev address, and setup:domain changes it later.`);
+	}
+	const appDomain = urlOrPlaceholder(cliArgs.appDomain || (await prompt("Production app base URL", NO_DOMAIN)), "https://app.example.com");
+	const previewDomain = urlOrPlaceholder(cliArgs.previewDomain || (await prompt("Preview app base URL", NO_DOMAIN)), "https://preview.example.com");
 	const defaultEmailFrom = deriveSenderEmail(appDomain);
 	const emailFrom = cliArgs.emailFrom || (await prompt("Email sender address", defaultEmailFrom));
 
@@ -322,11 +334,11 @@ async function main() {
 	console.log("\nNext steps:");
 	console.log("  1. Create your repository and point git at it: git remote add origin <your repository>");
 	console.log("  2. Local migrations run automatically on the first request of the dev server");
-	console.log("  3. Set CLI_API_KEY in .env.local (and in each .env.<env> for remote envs)");
+	console.log("  3. To manage users from the terminal, set CLI_API_KEY in .env.local");
 	console.log(`  4. Start dev server: ${run("dev")}`);
+	console.log(`  5. Try it online, no domain needed: npx wrangler login, then ${run("deploy:preview")}`);
 	console.log("\nOptional:");
 	console.log("  • Set AUTH_EMAILS_LOCAL_ENABLED=true in .env.local to test auth emails locally");
-	console.log("  • Set BETTER_AUTH_SECRET in each .env.<env> (required for preview/production)");
 	console.log("  • Onboard your sending domain in Cloudflare Email Service (see docs/EMAIL.md)");
 	console.log(`  • Serve an environment on your domain, once it is deployed: ${run("setup:domain")} -- <hostname>`);
 	console.log(`  • Create a user: ${run("auth")} create-user -u admin@example.com -p password`);

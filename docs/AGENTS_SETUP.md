@@ -80,6 +80,8 @@ npm install
   --preview-domain https://preview.my-app.com
 ```
 
+With no domain yet, leave the two domain options out (or pass `none`): the first deploy uses the free `workers.dev` address.
+
 ### What Init Does
 1. Sets `package.json` `name` to the new slug
 2. Updates `wrangler.toml` top-level worker `name`, all D1 `database_name` values (convention above), optional `[env.production] name = "<slug>-production"`, and email sender allow-lists
@@ -119,12 +121,12 @@ New databases get the baseline in one step; existing ones the pending incrementa
 
 ## Set Up `CLI_API_KEY`
 
-The auth CLI (`npm run auth …`) authenticates to the worker via a shared secret. Generate a key and add it to `.env.local`:
+The management commands (`npm run auth …`, `npm run db …`) authenticate to the Worker with a shared secret. Nothing else needs it: neither the app nor a deploy. Generate a key and set it in `.env.local`:
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
-# Append the output to .env.local:
-echo "CLI_API_KEY=<paste-generated-key-here>" >> .env.local
+# Fill in the line that .env.local already has:
+# CLI_API_KEY=<paste-generated-key-here>
 ```
 
 > The same key must be present on the Worker. Locally, the Vite plugin loads `.env.local` automatically. For remote environments (preview/production), the deploy scripts sync it from the corresponding `.env.*` file.
@@ -135,11 +137,13 @@ Use this when moving from local dev to real Cloudflare resources. Paths are rela
 
 **The fast path is one command.** Once the project has its own GitHub repository (`origin`), `main` is pushed and a user API token is in `.env.setup.local`, `npm run setup:ci` does items 2, 4, 5 and 6 below for both environments, and is safe to run again: it creates the D1 databases, fills `.env.preview` / `.env.production` (generated secrets, `workers.dev` URLs), deploys each Worker for the first time, connects Workers Builds, syncs build variables and secrets, protects the release branch on GitHub and switches `deploy.config.ts` to `workers-builds`. `npm run setup:ci -- --dry-run` shows what it would do. Details: `docs/DEPLOYMENT.md`, *Setting it up: `npm run setup:ci`*.
 
-1. **Your own domain** — Once the environment is deployed and the domain's zone is on the account: `npm run setup:domain -- <hostname>` (`--env preview` for preview) attaches it to the Worker, adds it to `routes` under `[env.<env>]` in `wrangler.toml` and makes it the app's URL (`docs/DEPLOYMENT.md`, *Your own domain*). `setup:ci -- --domain <hostname>` does it for production. Other `routes` you add under `[env.*]` reach the deploy as they are (`docs/VITE_CLOUDFLARE_BRIDGE.md`).
-2. **D1** — Create preview and production databases in the dashboard (or CLI). Paste `database_id` into `wrangler.toml`, or set it as `D1_DATABASE_ID` in `.env.<env>` (what `setup:ci` does); keep `database_name` following the convention above.
+To only try the app online, with no CI and no domain, `npx wrangler login` and `npm run deploy:preview` are enough (`docs/DEPLOYMENT.md`, *Without a domain*).
+
+1. **Your own domain** (optional) — Once the environment is deployed and the domain's zone is on the account: `npm run setup:domain -- <hostname>` (`--env preview` for preview) attaches it to the Worker, adds it to `routes` under `[env.<env>]` in `wrangler.toml` and makes it the app's URL (`docs/DEPLOYMENT.md`, *Your own domain*). `setup:ci -- --domain <hostname>` does it for production. Other `routes` you add under `[env.*]` reach the deploy as they are (`docs/VITE_CLOUDFLARE_BRIDGE.md`).
+2. **D1** — The first deploy creates the database if there is none. To use one of your own, paste `database_id` into `wrangler.toml`, or set it as `D1_DATABASE_ID` in `.env.<env>` (what `setup:ci` and the first deploy do); keep `database_name` following the convention above.
 3. **Optional bindings** — Add `[[env.*.kv_namespaces]]`, `[[env.*.r2_buckets]]`, `[env.*.triggers]` / `crons` or any other binding under `[env.preview|production]` in `wrangler.toml` when you need them. `vite.config.ts` copies every key across generically, so there is nothing to mirror by hand (see bridge doc).
 4. **Secrets** — List required keys in `.env.example`, then copy to `.env.preview` / `.env.production` (gitignored). Never commit real secrets.
-5. **First deploy** — With the database in place, the first `npm run deploy:preview` / `deploy:production` sees that the Worker does not exist yet and deploys it before anything else: build, deploy (its secrets uploaded with it), then every migration (they run through the deployed Worker, so `CLI_API_KEY` and `CLI_API_URL_<ENV>` must be set in the `.env.*` file).
+5. **First deploy** — The first `npm run deploy:preview` / `deploy:production` sees that the Worker does not exist yet and deploys it before anything else: build, deploy (its secrets uploaded with it), then every migration (they run through the deployed Worker, at `CLI_API_URL_<ENV>`, filled in for you when missing, with a key the deploy creates for itself).
 6. **Workers Builds (optional)** — To build and deploy on `git push`, run `npm run setup:ci`, or follow the manual steps in `docs/DEPLOYMENT.md`.
 
 ## CI and clone hygiene
@@ -148,7 +152,7 @@ The default GitHub Actions workflow runs `npm ci`, lint, type check, Vitest test
 
 ## Environment Setup
 
-No `.env.local` file is required for basic local development beyond `CLI_API_KEY`. The app will:
+No `.env.local` file is required for basic local development; the management commands need `CLI_API_KEY` in it. The app will:
 - Use the local D1 database (automatically created by Wrangler)
 - Auto-verify users (no email verification step)
 - Work with default placeholder domains

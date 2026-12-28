@@ -206,7 +206,7 @@ npm run auth user-activity        # a user's sign-in history
 # Build & Deploy
 npm run build                  # Build for production
 npm run deploy:production      # Versioned release: secrets + build vars + build + deploy + tag + migrate (patch; --minor/--major)
-npm run deploy:preview         # Same steps on preview, without versioning
+npm run deploy:preview         # Same steps on preview, without versioning. The first deploy needs no domain: fills .env.<env>, uses workers.dev (docs/DEPLOYMENT.md, "Without a domain")
 npm run setup:ci               # Connect Cloudflare Workers Builds to GitHub (idempotent; --dry-run). Needs the user's approval: it deploys
 npm run setup:domain -- <host> # Serve an environment on a custom domain (--env preview; --dry-run; --website for the product website's Worker). Needs the user's approval: it changes the live URL
 npm run setup:google           # Set up Google sign-in and verify it (--check only verifies). docs/GOOGLE_AUTH.md
@@ -339,6 +339,7 @@ const environment = c.env.ENVIRONMENT;  // from wrangler.toml
 
 **CLI auth (`CLI_API_KEY`):**
 - The auth CLI authenticates to `/api/cli/*` using a shared `CLI_API_KEY` secret sent as `x-api-key`.
+- Optional: only those commands (and remote `npm run db`) need it. A deploy works without it, with a key of its own (`docs/DEPLOYMENT.md`, "The key a deploy uses"); don't make deploys depend on it.
 - Generate one per environment: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`
 - Set it in each `.env.<env>` file; the deploy scripts sync it to the Worker automatically.
 

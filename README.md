@@ -214,25 +214,27 @@ npm install
 
 ### 3. Initialize project
 
-Run the interactive init script. It will ask for your project name and domain URLs for preview and production environments:
+Run the interactive init script. It asks for your project name and the URLs of the preview and production environments. With no domain yet, accept the default (`none`): the first deploy uses a free `workers.dev` address.
 ```bash
 npm run init
 ```
 The script:
 - Copies template files to `.env.local` / `.env.preview` / `.env.production` (if missing) and fills in your choices
 
-### 4. Set `CLI_API_KEY`
+### 4. Set `CLI_API_KEY` (optional)
 
-Before using the auth CLI, generate a random key and add it to `.env.local` (and the remote `.env.*` files when you set up preview/production):
+Only the terminal commands that manage users and data (`npm run auth`, `npm run db`) need it; running the app and deploying it do not. To use them, generate a random key and set it in `.env.local` (and in the remote `.env.*` files, to manage those environments):
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
-# paste the output as: CLI_API_KEY=<value>
+# fill in the line that is already in the file: CLI_API_KEY=<value>
 ```
 
 The same key must also be deployed to the Worker — the deploy scripts sync it automatically from the `.env.*` file.
 
 ### 5. Set `BETTER_AUTH_SECRET` (preview/production)
+
+> For preview and production you can skip this: when `.env.<env>` needs filling in, the first deploy generates it.
 
 Better Auth signs sessions and tokens with this secret.
 
@@ -641,7 +643,7 @@ User roles, each including the ones before it:
 Additional roles can be added in `src/shared/roles.ts`; check them with `hasRole()` in the browser and `requireRole()` in the Worker.
 In the example admin area, admins open it and superadmins also manage users: see [docs/ADMIN.md](docs/ADMIN.md). <!-- [admin-area-line] -->
 
-For remote environments, set `CLI_API_KEY` in your `.env.*` file (same value must be deployed to the Worker). You can pass the environment as a flag or as a positional argument:
+For remote environments, set `CLI_API_KEY` in your `.env.*` file; the next deploy sends it to the Worker, or `npm run sync-env -- <env>` does at once. You can pass the environment as a flag or as a positional argument:
 ```bash
 npm run auth list-users -- --env preview
 npm run auth list-users -- --env production
@@ -723,6 +725,27 @@ The default Cloudflare Email Service adapter uses the `EMAIL` binding in `wrangl
 
 ### Preview/Production
 
+#### Try it on preview, with no domain
+
+You need a Cloudflare account, and neither a domain nor a Worker created beforehand:
+
+```bash
+npx wrangler login
+npm run deploy:preview
+```
+
+The first deploy fills in what `.env.preview` lacks (generated secrets, a new D1 database, the app's URL), creates the Worker and runs the migrations. The app is then at `https://<project>-preview.<account>.workers.dev`; the command prints the address. If the account has never used Workers, open *Workers & Pages* in the dashboard once first, to pick its `workers.dev` subdomain.
+
+Create an account to sign in with:
+
+```bash
+npm run auth create-user -- --env preview -u you@example.com -p <password> -r admin
+```
+
+Use this rather than the sign-up form: outside local development, sign-up asks for email verification, and sending email needs a domain ([docs/EMAIL.md](docs/EMAIL.md)). `npm run deploy:preview -- --dry-run` shows what would be done. What else changes without a domain, and how to move to one: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#without-a-domain-workersdev).
+
+#### Full setup
+
 **One-time setup, the fast way** — on GitHub, with the project's own repository as `origin` and `main` pushed:
 
 ```bash
@@ -742,15 +765,9 @@ It attaches the hostname to the Worker (DNS record and certificate included), re
 Before going live, set up email: onboard your sender domain in Cloudflare Email Service (default) or configure another provider ([docs/EMAIL.md](docs/EMAIL.md)), and make `config.email.fromAddress` match the `allowed_sender_addresses` in `wrangler.toml` (`npm run init` does it).
 
 **One-time setup, by hand** — deploying from your machine, without CI:
-1. Create D1 databases in the Cloudflare dashboard (one for preview, one for production)
+1. Sign in to Cloudflare: `npx wrangler login`
 2. Set up email, as above
-3. Update `wrangler.toml` with the real database IDs (replacing the placeholder values)
-4. Add your secrets to `.env.preview` and `.env.production`:
-   ```bash
-   echo "CLI_API_KEY=<your-generated-key>" >> .env.production
-   echo "BETTER_AUTH_SECRET=<another-generated-key>" >> .env.production
-   ```
-5. Deploy. The first deploy of an environment creates its Worker, then runs every migration:
+3. Deploy. The first deploy of an environment fills in what its `.env.<env>` lacks (secrets, D1 database, `workers.dev` URL), creates its Worker, then runs every migration. A value you set yourself is kept, except a domain not attached yet, which `setup:domain` puts back:
    ```bash
    npm run deploy:production
    ```

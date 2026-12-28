@@ -6,6 +6,7 @@ import type { AppBindings, AppContext } from "../types/context";
 import { createDb, databaseKind, dbBool, dbNow, toIso } from "../db";
 import { clearSessionMarkers, markSessionsDisabled } from "../lib/session-revocations";
 import { createPasswordUser, deleteUser, liveSessionsFor, revokeSession, revokeSessions, setPassword, statsFor, wipeAuthData, wouldRemoveLastAdmin } from "../lib/users";
+import { checkCliKey } from "../lib/cli-key";
 import { requestOrigin } from "../lib/login-log";
 import { listUserSessions } from "../lib/user-sessions";
 import { ROLES, hasRole, type Role } from "../../shared/roles";
@@ -25,30 +26,17 @@ type UserRole = Role;
 /** A role change that takes something away signs the user out everywhere. */
 const isDowngrade = (from: string, to: string) => from !== to && !hasRole(to, from as Role);
 
-const safeEqual = (a: string, b: string): boolean => {
-	if (a.length !== b.length) return false;
-	let result = 0;
-	for (let i = 0; i < a.length; i += 1) {
-		result |= a.charCodeAt(i) ^ b.charCodeAt(i);
-	}
-	return result === 0;
-};
-
-// CLI auth middleware — requires a shared `x-api-key` header matching
-// `CLI_API_KEY` in every environment. Fails closed if the key is not configured.
+// CLI auth middleware: requires an `x-api-key` header (src/worker/lib/cli-key.ts).
+// Fails closed if no key is configured.
 const cliAuthMiddleware = async (c: AppContext, next: Next) => {
-	const expected = c.env.CLI_API_KEY;
-	if (!expected) {
+	const verdict = checkCliKey(c.env, c.req.path, c.req.header("x-api-key") ?? "");
+	if (verdict === "unconfigured") {
 		console.error("[CLI] CLI_API_KEY is not configured on the worker");
 		return c.json({ error: "CLI API is not configured on the server" }, 500);
 	}
-	const presented = c.req.header("x-api-key") || c.req.header("X-Api-Key") || "";
-	if (!presented || !safeEqual(presented, expected)) {
-		return c.json({ error: "Invalid or missing CLI API key" }, 401);
-	}
+	if (verdict === "refused") return c.json({ error: "Invalid or missing CLI API key" }, 401);
 	await next();
 };
-
 
 /** CLI management routes, mounted at `/api/cli`. */
 export const cli = new Hono<AppBindings>();

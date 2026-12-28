@@ -29,7 +29,13 @@ migrate contract
 | `npm run deploy:production` | cuts a release (version, tag, promote) and then deploys it, however `deployConfig.mode` says |
 | `npm run deploy:ci` | the pipeline with `--skip-build`, for CI that already built |
 
-Migrations execute **inside the deployed Worker** (`POST /api/cli/migrate`, protected by `CLI_API_KEY`), which is what makes one implementation work on D1, PostgreSQL and MySQL alike. `--wait-for-deploy` polls `GET /api/` until the Worker reports this checkout's version and commit, so a still-propagating old Worker cannot answer "nothing to apply" to a migration it has never heard of. `--safe` records a recovery point first — a D1 Time Travel bookmark, plus a full backup file outside CI — and the whole command does nothing, and writes nothing, when nothing is pending.
+Migrations execute **inside the deployed Worker** (`POST /api/cli/migrate`, protected by a key; [below](#the-key-a-deploy-uses)), which is what makes one implementation work on D1, PostgreSQL and MySQL alike. `--wait-for-deploy` polls `GET /api/` until the Worker reports this checkout's version and commit, so a still-propagating old Worker cannot answer "nothing to apply" to a migration it has never heard of. `--safe` records a recovery point first — a D1 Time Travel bookmark, plus a full backup file outside CI — and the whole command does nothing, and writes nothing, when nothing is pending.
+
+### The key a deploy uses
+
+A deploy does not need `CLI_API_KEY`: that key is for managing users and data from the terminal. When the Worker accepts the one in `.env.<env>` (or in the CI's variables), the deploy uses it. Otherwise (none set, a different one, or a Worker that has none yet) it puts a random `DEPLOY_KEY` on the Worker with wrangler, uses it for that run and writes it nowhere else; a first deploy always does. The Worker accepts `DEPLOY_KEY` only for migrations, the backup taken before them and the failure report, never for managing users (`src/worker/lib/cli-key.ts`, `bin/lib/deploy-key.ts`).
+
+If the running version predates `DEPLOY_KEY`, it cannot list its migrations: the release then deploys in a maintenance window, once.
 
 ## Writing migrations: expand, contract, breaking
 
@@ -197,7 +203,7 @@ Local builds read `.env.<env>`; a CI build has no such file. `npm run sync-build
 | Pushed as | Keys |
 |---|---|
 | Plain build variable | every `VITE_*` (public by definition: it ends up in the client bundle), `CLI_API_URL*`, `DEPLOY_MODE` / `DEPLOY_BRANCH` (read by the CI guard), and `D1_DATABASE_ID` / `APP_VERSION_FROM` (read by the build; see below) |
-| Secret build variable (write-only) | `CLI_API_KEY`, which CI needs to run migrations through the Worker |
+| Secret build variable (write-only) | `CLI_API_KEY`, if set: CI then migrates with it instead of creating a deploy key |
 
 `D1_DATABASE_ID` replaces the `DB` binding's `database_id` in the generated config, so a deployment can use its own database without editing the committed `wrangler.toml` — that is how the starter's demo runs from the template unchanged. `APP_VERSION_FROM=starter` makes the build report `starter.version` instead of `version`, and `deploy:production` bump it. Neither is a Worker secret: `sync-secrets` skips them, and every `DEPLOY_*` key.
 
@@ -214,7 +220,7 @@ Without a token, without a deployed Worker, or before the repository is connecte
 
 ## Your own domain: `npm run setup:domain`
 
-Each environment starts on its `workers.dev` URL. To serve one on a domain of yours, with or without CI:
+Each environment starts on its `workers.dev` URL ([below](#without-a-domain-workersdev)). To serve one on a domain of yours, with or without CI:
 
 ```bash
 npm run setup:domain -- app.example.com --dry-run                # what it would do
@@ -233,6 +239,29 @@ Each step checks first, so it is safe to run again, and nothing is deployed:
 The next deploy turns the `workers.dev` URL off: it is wrangler's default once a Worker has routes, and it leaves one address for the app. To keep both, set `workers_dev = true` under `[env.<env>]`.
 
 `--website` attaches the hostname to the **product website's** Worker instead, if the project has one ([WEBSITE.md](WEBSITE.md)): the same first two steps against `website/wrangler.toml`, and not the third — a marketing site is not an origin sign-in accepts, so `APP_BASE_URL` is left alone.
+
+## Without a domain: `workers.dev`
+
+No environment needs a domain. A Worker with no `routes` in `wrangler.toml` answers on `https://<project>-<env>.<account>.workers.dev`, and that is where the first deploy puts it.
+
+`deploy:preview` and `deploy:production`, run from your machine, first check that `.env.<env>` can carry the deploy (`bin/lib/prepare-env.ts`, shared with `setup:ci`). When the Worker does not exist yet, they:
+
+- create `.env.<env>` from its template if it is missing;
+- generate `BETTER_AUTH_SECRET` and `CLI_API_KEY` if they are empty;
+- set `APP_BASE_URL` and `CLI_API_URL_<ENV>` to the `workers.dev` address if they still hold `example.com`, or a domain that no route in `wrangler.toml` attaches (the migrations run through that URL, so it has to answer). For such a domain, run `setup:domain` afterwards;
+- find or create the D1 database, when neither `wrangler.toml` nor `D1_DATABASE_ID` has its id.
+
+For a Worker that is already live only `example.com` URLs are replaced; a missing `BETTER_AUTH_SECRET` or database id stops the deploy, because new ones would sign everybody out or start from an empty database. With everything set, nothing is asked of Cloudflare. If something cannot be worked out, the command stops before deploying. `--dry-run` shows the plan.
+
+It needs `npx wrangler login` (or a token in `.env.setup.local`) and a `workers.dev` subdomain on the account, which *Workers & Pages* in the dashboard asks for the first time it is opened.
+
+What is different without a domain, on preview or production:
+
+- **Email**: Cloudflare Email Service sends only from a domain of yours, so sign-up (which requires a verified address) and password reset cannot complete. Create accounts, already verified, with `npm run auth create-user -- --env <env> ...`, or use another provider ([EMAIL.md](EMAIL.md)).
+- **Emergency maintenance**: `npm run maintenance` needs a zone. The window a deploy opens for migrations works as usual.
+- **The address changes later**: `setup:domain` moves the app to the domain, and the next deploy turns the `workers.dev` address off.
+
+This is enough to try the app; for a production app with real users, use a domain.
 
 ## Deploying the product website
 
@@ -355,6 +384,6 @@ It is a committed value rather than a CI variable on purpose: `deploy:production
   - A push to the preview branch runs nothing on your machine: after editing `.env.preview`, run `npm run sync-env -- preview` before pushing (`sync-build-vars` plus `sync-secrets`).
   - A secret sent before the deploy is live at once, for the version still running. Adding one is harmless; a changed value takes effect a few minutes before the new code, as it does in `manual` mode.
 - **Build variables** are the ones above. In `workers-builds` they come from `sync-build-vars`; in `external-ci` they are your CI's variables.
-- **Migrations** need `CLI_API_KEY` and `CLI_API_URL_<ENV>` in the build.
+- **Migrations** need `CLI_API_URL_<ENV>` in the build. `CLI_API_KEY` is optional ([the key a deploy uses](#the-key-a-deploy-uses)).
 - The CI disk is ephemeral, so `--safe` records only the Time Travel bookmark there. That needs a token with D1 access; without one it warns and continues.
 - Concurrent builds can race on migrations. Let one finish before starting the next.

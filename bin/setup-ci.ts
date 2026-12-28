@@ -31,19 +31,18 @@
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { parse as parseToml } from "smol-toml";
 import { deployConfig } from "../deploy.config";
 import { readCheckRuns, githubRepo } from "./lib/ci-checks";
 import { cf, CloudflareApiError } from "./lib/cloudflare-api";
 import { attachCustomDomain, normalizeHostname } from "./lib/custom-domain";
 import { cloudflareCredentials, loadDeployConfig, parseEnvFile } from "./lib/deploy-config";
+import { prepareEnvFile } from "./lib/prepare-env";
 import {
 	fillEnv,
 	isPlaceholder,
-	randomSecret,
 	releaseRuleset,
 	requiredCheckNames,
 	RULESET_NAME,
@@ -212,59 +211,12 @@ function githubRepository(): Repo {
 
 // --- Per environment ----------------------------------------------------------
 
-function d1Name(env: SetupEnv): { name: string; id: string } | undefined {
-	const toml = parseToml(readFileSync("wrangler.toml", "utf-8")) as { env?: Record<string, { d1_databases?: { binding: string; database_name: string; database_id: string }[] }> };
-	const db = toml.env?.[env]?.d1_databases?.find((d) => d.binding === "DB");
-	return db && { name: db.database_name, id: db.database_id };
-}
-
-/** Step 1: everything the deploy reads from `.env.<env>`, filled where nobody has. */
-async function prepareEnvFile(account: Account, env: SetupEnv, workerName: string, domain: string | undefined): Promise<void> {
-	const file = `.env.${env}`;
-	if (!existsSync(file)) {
-		change(`create ${file} from env/${env}.env.template`);
-		if (!dryRun) copyFileSync(`env/${env}.env.template`, file);
-	}
-	const current = existsSync(file) ? parseEnvFile(file) : {};
-	const wanted: Record<string, string> = {};
-
-	for (const key of ["BETTER_AUTH_SECRET", "CLI_API_KEY"]) {
-		if (isPlaceholder(current[key])) wanted[key] = randomSecret();
-	}
-	const urlKey = `CLI_API_URL_${env.toUpperCase()}`;
+/** Step 1: everything the deploy reads from `.env.<env>`, filled where nobody has (bin/lib/prepare-env.ts). */
+async function prepareEnv(account: Account, env: SetupEnv, workerName: string, domain: string | undefined): Promise<void> {
 	// A domain not attached yet cannot serve the first deploy, which migrates
 	// through it: that one runs on workers.dev, and step 2 switches to the domain.
-	const firstOnWorkersDev = !!domain && !(await workerTag(account, workerName));
-	if (firstOnWorkersDev || isPlaceholder(current.APP_BASE_URL) || isPlaceholder(current[urlKey])) {
-		const { subdomain } = await cf<{ subdomain: string }>(account.token, "GET", `/accounts/${account.accountId}/workers/subdomain`).catch(() => ({ subdomain: "" }));
-		if (!subdomain) die(`no workers.dev subdomain on this account yet: open Workers & Pages in the dashboard once to pick one, or set APP_BASE_URL and ${urlKey} in ${file} to your domain.`);
-		const url = `https://${workerName}.${subdomain}.workers.dev`;
-		if (firstOnWorkersDev || isPlaceholder(current.APP_BASE_URL)) wanted.APP_BASE_URL = url;
-		if (firstOnWorkersDev || isPlaceholder(current[urlKey])) wanted[urlKey] = url;
-	}
-
-	const db = d1Name(env);
-	if (db && isPlaceholder(db.id) && isPlaceholder(current.D1_DATABASE_ID)) {
-		const found = await cf<{ uuid: string; name: string }[]>(account.token, "GET", `/accounts/${account.accountId}/d1/database?name=${encodeURIComponent(db.name)}`);
-		const existing = found.find((d) => d.name === db.name);
-		if (existing) {
-			note(`D1 database ${db.name} exists (${existing.uuid})`);
-			wanted.D1_DATABASE_ID = existing.uuid;
-		} else {
-			change(`create D1 database ${db.name}`);
-			wanted.D1_DATABASE_ID = dryRun
-				? "<new>"
-				: (await cf<{ uuid: string }>(account.token, "POST", `/accounts/${account.accountId}/d1/database`, { name: db.name })).uuid;
-		}
-	}
-
-	if (Object.keys(wanted).length === 0) return ok(`${file} complete`);
-	change(`set ${Object.keys(wanted).join(", ")} in ${file}${firstOnWorkersDev ? ` (workers.dev until ${domain} is attached)` : ""}`);
-	if (!dryRun) {
-		const urls = Object.fromEntries(Object.entries(wanted).filter(([k]) => firstOnWorkersDev && (k === "APP_BASE_URL" || k === urlKey)));
-		const rest = Object.fromEntries(Object.entries(wanted).filter(([k]) => !(k in urls)));
-		writeFileSync(file, fillEnv(fillEnv(readFileSync(file, "utf-8"), rest).content, urls, { overwrite: true }).content);
-	}
+	const pendingDomain = domain && !(await workerTag(account, workerName)) ? domain : undefined;
+	await prepareEnvFile({ ...account, env, workerName, pendingDomain, dryRun, report: { ok, note, change } });
 }
 
 /** Step 2: the Worker exists, deployed once from here if it did not. */
@@ -391,7 +343,7 @@ async function setupEnv(account: Account, repo: Repo, env: SetupEnv): Promise<vo
 	const workerName = resolveWorkerName("wrangler.toml", env);
 	step(`${env} — Worker ${workerName}, branch ${loadDeployConfig(env).branch}`);
 	const domain = domainOf(env);
-	await prepareEnvFile(account, env, workerName, domain);
+	await prepareEnv(account, env, workerName, domain);
 	const tag = await ensureWorker(account, env, workerName);
 	if (!tag) return;
 	await ensureDomain(account, env, workerName, domain);

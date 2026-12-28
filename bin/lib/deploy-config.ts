@@ -11,6 +11,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { parseEnvFile } from "../../src/cli/utils/env-file";
 import { parse as parseToml } from "smol-toml";
 import { deployConfig, type DeployMode, type MaintenanceMechanism } from "../../deploy.config";
 
@@ -30,20 +31,7 @@ export type ResolvedDeployConfig = {
 	};
 };
 
-export function parseEnvFile(filePath: string): Record<string, string> {
-	const out: Record<string, string> = {};
-	if (!existsSync(filePath)) return out;
-	for (const line of readFileSync(filePath, "utf-8").split("\n")) {
-		const m = line.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-		if (!m) continue;
-		let value = m[2];
-		if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-			value = value.slice(1, -1);
-		}
-		out[m[1]] = value;
-	}
-	return out;
-}
+export { parseEnvFile };
 
 /** First route pattern declared under `[env.<name>]` in wrangler.toml, if any. */
 export function routeHostname(tomlPath: string, env: DeployEnv): string {

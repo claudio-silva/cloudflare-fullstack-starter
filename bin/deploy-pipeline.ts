@@ -39,20 +39,26 @@
  * The very first deploy of an environment has no Worker to ask about pending
  * migrations, and nobody to serve while the schema is created, so it deploys
  * first, with the secrets uploaded alongside the code, then applies every
- * migration.
+ * migration. From a laptop, what `.env.<env>` still lacks is filled in before
+ * that (bin/lib/prepare-env.ts), so no domain is needed: the app gets its
+ * workers.dev address.
  *
  * Usage:
  *   tsx bin/deploy-pipeline.ts --env <preview|production> [--skip-build] [--dry-run]
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { connectToDatabase } from "../src/cli/utils/db";
+import { CliKeyError, connectToDatabase } from "../src/cli/utils/db";
 import { loadDeployConfig, type DeployEnv } from "./lib/deploy-config";
+import { askWithDeployKey, createDeployKey, putDeployKey } from "./lib/deploy-key";
+import { prepareForDeploy } from "./lib/prepare-env";
 import { resolveBuildInfo } from "./lib/build-info";
 import { checkReleaseTag } from "./lib/release-tag";
 import { resolveWorkerName, workerExists } from "./lib/worker";
+import { isPlaceholder } from "./lib/setup-ci";
+import { config } from "../src/config";
 import { planMigrations, type LocalMigration } from "./lib/migration-plan";
 import type { MigrationStatus } from "../src/shared/migration-types";
 
@@ -108,12 +114,12 @@ async function reportFailure(env: DeployEnv, stage: Stage, error: unknown): Prom
 	const { version } = resolveBuildInfo(undefined, env);
 	try {
 		// Connecting first is what loads .env.<env> into process.env, which is
-		// where CLI_API_KEY comes from outside CI.
+		// where the URL and CLI_API_KEY come from outside CI.
 		await connectToDatabase(env);
 		const { getApiBaseUrl } = await import("../src/cli/utils/db");
 		const res = await fetch(`${getApiBaseUrl(env)}/api/cli/deploy-report`, {
 			method: "POST",
-			headers: { "Content-Type": "application/json", "x-api-key": process.env.CLI_API_KEY ?? "" },
+			headers: { "Content-Type": "application/json", "x-api-key": process.env.DEPLOY_KEY || process.env.CLI_API_KEY || "" },
 			body: JSON.stringify({ environment: env, version, stage, error: String(error) }),
 		});
 		const body = (await res.json().catch(() => ({}))) as { sent?: boolean; reason?: string };
@@ -139,21 +145,19 @@ async function firstDeploy(env: DeployEnv, workerName: string, skipBuild: boolea
 		}
 		stage = "deploy";
 		// The secrets go up with the first version: put afterwards, they would
-		// make a second one, and the migrations could reach the first, which
-		// has no CLI_API_KEY. CI does not hold the .env files; there, whoever
-		// set CI up deployed the Worker already.
-		if (isCi()) {
-			deployWorker(false);
-		} else {
-			const secretsFile = resolve(".wrangler", `first-deploy-secrets.${env}.json`);
-			mkdirSync(dirname(secretsFile), { recursive: true });
-			try {
-				run("npx", ["tsx", "bin/sync-secrets.ts", env, "--to-file", secretsFile]);
-				deployWorker(false, secretsFile);
-			} finally {
-				rmSync(secretsFile, { force: true });
-			}
+		// make a second one, and the migrations could reach the first. Among them
+		// is this deploy's own key. CI does not hold the .env files: only the key.
+		const secretsFile = resolve(".wrangler", `first-deploy-secrets.${env}.json`);
+		mkdirSync(dirname(secretsFile), { recursive: true });
+		try {
+			if (!isCi()) run("npx", ["tsx", "bin/sync-secrets.ts", env, "--to-file", secretsFile]);
+			const secrets = existsSync(secretsFile) ? (JSON.parse(readFileSync(secretsFile, "utf-8")) as Record<string, string>) : {};
+			writeFileSync(secretsFile, JSON.stringify({ ...secrets, DEPLOY_KEY: createDeployKey() }), { mode: 0o600 });
+			deployWorker(false, secretsFile);
+		} finally {
+			rmSync(secretsFile, { force: true });
 		}
+		if (isCi()) console.log(`  CI does not have the Worker's secrets. Send them from your machine: npm run sync-env -- ${env} --force`);
 		stage = "migrate-expand";
 		run("npx", ["tsx", "bin/db.ts", "migrate", "--env", env, "--wait-for-deploy"]);
 	} catch {
@@ -162,7 +166,16 @@ async function firstDeploy(env: DeployEnv, workerName: string, skipBuild: boolea
 		console.error(`\n✗ First deploy of ${env} failed at "${stage}".`);
 		process.exit(1);
 	}
-	console.log(`✓ ${env} deployed for the first time.`);
+	const { getApiBaseUrl } = await import("../src/cli/utils/db");
+	console.log(`✓ ${env} deployed for the first time: ${getApiBaseUrl(env)}`);
+	console.log("  Create an account to sign in with (already verified, so no email is needed):");
+	console.log(`    npm run auth create-user -- --env ${env} -u you@example.com -p <password> -r admin`);
+	if (!process.env.CLI_API_KEY) {
+		console.log(`  That command needs a CLI_API_KEY: set one in .env.${env}, then npm run sync-env -- ${env}`);
+	}
+	if (isPlaceholder(config.email.fromAddress)) {
+		console.log("  Sign-up and password reset need email, which needs a sending domain (docs/EMAIL.md).");
+	}
 }
 
 async function main(): Promise<void> {
@@ -193,16 +206,32 @@ async function main(): Promise<void> {
 		console.log(check.note ? `Release tag: ${check.note}` : `Release tag: v${version} ✓`);
 	}
 
+	// Before anything reads .env.<env>: fill in what a first deploy lacks. CI has no .env files.
+	if (!isCi()) await prepareForDeploy(env, dryRun);
+
 	const client = await connectToDatabase(env);
 	let migrations: MigrationStatus[];
+	let keyRefused = false;
 	try {
 		migrations = await client.migrations();
 	} catch (error) {
 		// Only a Worker that certainly does not exist means a first deploy. One
 		// that exists but does not answer is a real problem, not a fresh start.
 		const workerName = resolveWorkerName("wrangler.toml", env);
-		if (workerExists(workerName) !== false) throw error;
-		return firstDeploy(env, workerName, skipBuild, dryRun);
+		if (workerExists(workerName) === false) return firstDeploy(env, workerName, skipBuild, dryRun);
+		// No CLI_API_KEY the Worker accepts: that is the CLI's business, not the deploy's, which brings its own key.
+		if (!(error instanceof CliKeyError)) throw error;
+		if (dryRun) {
+			console.log(`Deploying ${env}`);
+			console.log("  Pending migrations: unknown (the Worker accepts no CLI_API_KEY from here; a real run gives it a key of its own)");
+			return console.log("(dry run — nothing changed)");
+		}
+		console.log(`No CLI_API_KEY that ${workerName} accepts; giving it a key for this deploy …`);
+		keyRefused = true;
+		putDeployKey(workerName);
+		const answer = await askWithDeployKey(() => client.migrations());
+		if (!answer) console.log("  The running version is older than deploy keys and cannot list its migrations: deploying in a maintenance window, so the new one does.");
+		migrations = answer ?? [];
 	}
 	// The running Worker reports what it knows; this checkout adds what the release brings.
 	const plan = planMigrations(migrations, await releaseMigrations());
@@ -248,7 +277,8 @@ async function main(): Promise<void> {
 		if (!skipBuild) {
 			// CI builds before this runs; locally we also push secrets and build vars.
 			if (!isCi()) {
-				run("npx", ["tsx", "bin/sync-secrets.ts", env]);
+				// A refused key means the Worker's secrets are not this file's, whatever the stored hash says.
+				run("npx", ["tsx", "bin/sync-secrets.ts", env, ...(keyRefused ? ["--force"] : [])]);
 				run("npx", ["tsx", "bin/sync-build-vars.ts", env]);
 			}
 			run("npm", ["run", `build:${env}`]);
