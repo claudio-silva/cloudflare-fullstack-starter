@@ -31,7 +31,8 @@ export default defineConfig({
 							// Extra empty D1 databases for isolated migration tests.
 							d1Databases: ["DB2", "DB3"],
 							// Pinned: wrangler also loads .env.local, whose APP_BASE_URL follows the dev server's port,
-							// and whose DEMO_MODE (a project showing a demo locally) would turn every write test into a refusal.
+							// whose DEMO_MODE (a project showing a demo locally) would turn every write test into a refusal,
+							// and whose BETTER_AUTH_SECRET is empty in a project just initialised.
 							bindings: { ENVIRONMENT: "test", CLI_API_KEY: "test-cli-key", BETTER_AUTH_SECRET: "better-auth-secret-for-tests-only-1234567890", APP_BASE_URL: "http://localhost:5173", DEMO_MODE: "" },
 						},
 					}),
