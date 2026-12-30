@@ -195,15 +195,17 @@ function readConfigAppName(configPath: string) {
 
 function updateConfig(configPath: string, answers: Answers) {
 	const { appName, emailFrom, appDomain, previewDomain } = answers;
-	const content = fs.readFileSync(configPath, "utf8");
-	const updated = content
-		.replace(/preview:\s*"[^"]*"/, `preview: "${previewDomain}"`)
-		.replace(/production:\s*"[^"]*"/, `production: "${appDomain}"`)
-		.replace(/appName:\s*"[^"]*"/, `appName: "${appName}"`)
-		.replace(/fromAddress:\s*"[^"]*"/, `fromAddress: "${emailFrom}"`);
+	const values = { preview: previewDomain, production: appDomain, appName, fromAddress: emailFrom };
+	let updated = fs.readFileSync(configPath, "utf8");
 
-	if (updated === content) {
-		throw new Error(`Could not update config in ${configPath}`);
+	for (const [key, value] of Object.entries(values)) {
+		const setting = new RegExp(`\\b${key}:\\s*"[^"]*"`);
+		// A missing setting is the error. A value that is already right is not:
+		// the placeholder answers leave the file as it was.
+		if (!setting.test(updated)) {
+			throw new Error(`Could not update config: no \`${key}\` in ${configPath}`);
+		}
+		updated = updated.replace(setting, () => `${key}: "${value}"`);
 	}
 
 	fs.writeFileSync(configPath, updated, "utf8");

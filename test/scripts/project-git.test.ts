@@ -149,6 +149,35 @@ describe("npm run init, in a repository cloned from the starter", () => {
 	});
 });
 
+describe("npm run init, with only a name", () => {
+	it("accepts the placeholders, which leave src/config.ts as it was, and can be run again", () => {
+		const root = clonedProject();
+		// The template's values, whatever the project running this test has chosen.
+		const configPath = join(root, "src", "config.ts");
+		const config = readFileSync(configPath, "utf-8")
+			.replace(/preview:\s*"[^"]*"/, 'preview: "https://preview.example.com"')
+			.replace(/production:\s*"[^"]*"/, 'production: "https://app.example.com"')
+			.replace(/fromAddress:\s*"[^"]*"/, 'fromAddress: "noreply@example.com"');
+		writeFileSync(configPath, config);
+
+		for (let i = 0; i < 2; i++) {
+			expect(run(root, ["--name", "x"])).toContain("Init complete");
+			expect(readFileSync(configPath, "utf-8")).toBe(config);
+		}
+		expect(readFileSync(join(root, "wrangler.toml"), "utf-8")).toMatch(/^name = "x"/m);
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it("still fails when a setting it has to write is missing", () => {
+		const root = clonedProject();
+		const configPath = join(root, "src", "config.ts");
+		writeFileSync(configPath, readFileSync(configPath, "utf-8").replace("fromAddress:", "sender:"));
+
+		expect(() => run(root, ["--name", "x"])).toThrow(/no `fromAddress`/);
+		rmSync(root, { recursive: true, force: true });
+	});
+});
+
 describe("deploy:production, with the starter's git still attached", () => {
 	it("refuses rather than pushing a release to the starter", () => {
 		const root = clonedProject();

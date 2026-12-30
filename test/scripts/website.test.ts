@@ -247,7 +247,7 @@ describe("package.json and paseo.json", () => {
 /**
  * A throwaway project: the files setup:website reads and writes, nothing else.
  *
- * Its hostnames are put back to the template's placeholders, so the fixture is
+ * Its name is a fixed one and its hostnames are put back to the template's placeholders, so the fixture is
  * a *fresh* project whatever the checkout running the test looks like — a
  * project that has already chosen its domains is a different case, tested on
  * its own below.
@@ -277,7 +277,12 @@ function fixture(): string {
 			'$1"https://preview.example.com"$2"https://app.example.com"',
 		),
 	);
-	writeFileSync(join(root, "wrangler.toml"), readFileSync(join(root, "wrangler.toml"), "utf-8").replace(/^routes\s*=.*$\n/gm, ""));
+	writeFileSync(
+		join(root, "wrangler.toml"),
+		readFileSync(join(root, "wrangler.toml"), "utf-8")
+			.replace(/^name\s*=\s*"[^"]*"/m, 'name = "my-project"')
+			.replace(/^routes\s*=.*$\n/gm, ""),
+	);
 
 	// … and of a project that has not run the setup before.
 	const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf-8")) as { scripts: Record<string, string> };
@@ -465,16 +470,16 @@ describe("setup:website --workers-dev", () => {
 	it("gives the site its own workers.dev address, pointing at the app's", () => {
 		const toml = read(root, "website/wrangler.toml");
 		expect(toml).not.toContain("routes");
-		expect(toml).toContain('APP_URL = "https://cloudflare-fullstack-starter-production.team.workers.dev"');
+		expect(toml).toContain('APP_URL = "https://my-project-production.team.workers.dev"');
 		expect(loadWebsiteConfig(root)).toEqual({
 			dir: "website",
 			hosts: {
-				production: "cloudflare-fullstack-starter-website-production.team.workers.dev",
-				preview: "cloudflare-fullstack-starter-website-preview.team.workers.dev",
+				production: "my-project-website-production.team.workers.dev",
+				preview: "my-project-website-preview.team.workers.dev",
 			},
 			app: {
-				production: "https://cloudflare-fullstack-starter-production.team.workers.dev",
-				preview: "https://cloudflare-fullstack-starter-preview.team.workers.dev",
+				production: "https://my-project-production.team.workers.dev",
+				preview: "https://my-project-preview.team.workers.dev",
 			},
 		});
 	});
@@ -487,7 +492,7 @@ describe("setup:website --workers-dev", () => {
 		const other = fixture();
 		writeFileSync(join(other, ".env.production"), read(other, ".env.production").replace(/^APP_BASE_URL=.*$/m, "APP_BASE_URL=https://x-production.crew.workers.dev"));
 		setup(other, ["--workers-dev"]);
-		expect(loadWebsiteConfig(other)!.app.preview).toBe("https://cloudflare-fullstack-starter-preview.crew.workers.dev");
+		expect(loadWebsiteConfig(other)!.app.preview).toBe("https://my-project-preview.crew.workers.dev");
 		rmSync(other, { recursive: true, force: true });
 	});
 
